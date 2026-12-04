@@ -10,6 +10,7 @@ export const KEY_ROWS = [
   ['V', 'Switch between 2D and 3D'],
   ['L', 'Toggle legal-move dots'],
   ['E', 'Toggle the engine'],
+  ['G', 'Toggle ghost lines'],
   ['Esc', 'Deselect / close menu'],
 ];
 
@@ -40,8 +41,20 @@ function isTyping(target) {
   return !!target.closest('[contenteditable=""], [contenteditable="true"]');
 }
 
+/** Ghost mode's own keys, taken only while it is on. */
+function ghostKey(ghost, key) {
+  if (key === 'ArrowLeft') ghost.prev();
+  else if (key === 'ArrowRight') ghost.next();
+  else if (key === 'ArrowUp') ghost.prevLine();
+  else if (key === 'ArrowDown') ghost.nextLine();
+  else if (key === 'Escape' && !isMenuOpen()) ghost.close();
+  else return false;
+
+  return true;
+}
+
 /** Returns a dispose function. */
-export function installKeys({ store, actions, dialogs }) {
+export function installKeys({ store, actions, dialogs, ghost = null }) {
   function onKey(e) {
     if (e.defaultPrevented) return;
     if (dialogs && dialogs.isOpen && dialogs.isOpen()) return;
@@ -54,6 +67,7 @@ export function installKeys({ store, actions, dialogs }) {
 
     if (mod && !e.shiftKey && !e.altKey && (key === 'z' || key === 'Z')) actions.back();
     else if (mod || e.altKey) handled = false;
+    else if (ghost && ghost.state().on && ghostKey(ghost, key)) handled = true;
     else if (key === 'ArrowLeft') actions.back();
     else if (key === 'ArrowRight') actions.forward();
     else if (key === 'ArrowUp') actions.prevVariation();
@@ -68,6 +82,7 @@ export function installKeys({ store, actions, dialogs }) {
     }
     else if (key === 'l' || key === 'L') actions.setSetting('showLegalMoves', !s.settings.showLegalMoves);
     else if (key === 'e' || key === 'E') actions.setSetting('engine.enabled', !s.settings.engine.enabled);
+    else if (ghost && s.mode === 'play' && (key === 'g' || key === 'G')) ghost.toggle();
     else if (key === 'Escape') {
       if (isMenuOpen()) closeMenu();
       else actions.select(null);

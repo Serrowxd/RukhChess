@@ -28,6 +28,10 @@ The engine tests in `uci.test.mjs` start the real Stockfish build from `web/vend
 | `core-clock.test.mjs` | The chess clock arithmetic (`core/clock.js`). |
 | `core-game.test.mjs` | Rules, castling forms, the move tree, SAN and UCI (`core/game.js`). |
 | `core-io.test.mjs` | YAML, JSON and PGN round trips, the URL hash (`core/io.js`). |
+| `ghost-line.test.mjs` | A line as drawable frames: castling, en passant, promotion, captures (`core/ghostLine.js`). |
+| `ghost-mode.test.mjs` | Opening, closing and stepping ghost lines with the real store and engine module (`core/ghostMode.js`). |
+| `ghost-pieces.test.mjs` | Ghosts and faded pieces across view, set and theme changes (`three/ghostPieces.js`). |
+| `ghost-strip.test.mjs` | The ghost strip and its keys (`ui/ghostStrip.js`). |
 | `core-store.test.mjs` | Store actions, events, settings, autosave, self-play and the clock (`core/store.js`). |
 | `gpu-name.test.mjs` | The adapter name in Settings > About (`three/gpuName.js`). |
 | `interact.test.mjs` | The pointer state machine (`three/interact.js`). |

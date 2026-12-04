@@ -83,6 +83,8 @@ const LAYERS = {
     arrows: { y: 0.016, ro: 7, depthTest: true },
     preview: { y: 0.018, ro: 8, depthTest: true },
     engine: { y: 0.020, ro: 9, depthTest: true },
+    ghostTrail: { y: 0.014, ro: 6, depthTest: true },
+    ghostArrow: { y: 0.036, ro: 30, depthTest: false },
   },
   '2d': {
     lastMove: { y: 0.004, ro: 2, depthTest: true },
@@ -94,6 +96,8 @@ const LAYERS = {
     arrows: { y: 0.46, ro: 27, depthTest: false },
     preview: { y: 0.48, ro: 28, depthTest: false },
     engine: { y: 0.50, ro: 29, depthTest: false },
+    ghostTrail: { y: 0.014, ro: 6, depthTest: true },
+    ghostArrow: { y: 0.52, ro: 30, depthTest: false },
   },
 };
 
@@ -123,6 +127,9 @@ const ARROW_SPECS = {
   '2d': { user: ARROW_USER_2D, preview: ARROW_PREVIEW_2D, engine: ARROW_ENGINE_2D },
 };
 
+const GHOST_TRAIL_WIDTH = 0.09;
+const GHOST_OPACITY = { trail: 0.75, arrow: 0.9, control: 0.24, hit: 0.62 };
+
 const HEX_RE = /^#[0-9a-f]{3,8}$/i;
 
 // x = world x, y = -world z, so ShapeGeometry.rotateX(-PI/2) lands on the board
@@ -131,8 +138,10 @@ function sq2(square) {
   return w ? { x: w.x, y: -w.z } : null;
 }
 
-/** Build the closed outline of a polyline arrow with mitred corners and a triangular head. */
-function arrowOutline(from, to, knight, spec) {
+const shift = (p, v, s) => ({ x: p.x + v.x * s, y: p.y + v.y * s });
+
+/** The straight legs of a move, two for a knight: {p (start), d (unit dir), n (left normal), len}. */
+function moveLegs(from, to, knight) {
   const a = sq2(from), b = sq2(to);
 
   if (!a || !b || (a.x === b.x && a.y === b.y)) return null;
@@ -148,7 +157,6 @@ function arrowOutline(from, to, knight, spec) {
 
   pts.push(b);
 
-  // legs: {p (start), d (unit dir), n (left normal), len}
   const legs = [];
 
   for (let i = 0; i < pts.length - 1; i++) {
@@ -160,6 +168,42 @@ function arrowOutline(from, to, knight, spec) {
     const d = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
     legs.push({ p, d, n: { x: -d.y, y: d.x }, len });
   }
+
+  return legs;
+}
+
+/** Mitre point at the corner after leg i: P + s * (n1 + n2) / (1 + d1 . d2). */
+function mitre(legs, i, s) {
+  const l1 = legs[i], l2 = legs[i + 1];
+  const k = 1 + (l1.d.x * l2.d.x + l1.d.y * l2.d.y);
+  const f = Math.abs(k) < 1e-6 ? 1 : s / k;
+
+  return { x: l2.p.x + (l1.n.x + l2.n.x) * f, y: l2.p.y + (l1.n.y + l2.n.y) * f };
+}
+
+/** The closed outline of a plain ribbon along a move, its ends squared off past the centres. */
+function ribbonOutline(from, to, knight, width) {
+  const legs = moveLegs(from, to, knight);
+
+  if (!legs) return null;
+
+  const hw = width / 2;
+  const first = legs[0], last = legs[legs.length - 1];
+  const start = shift(first.p, first.d, -hw);
+  const end = shift(last.p, last.d, last.len + hw);
+  const corners = legs.slice(1).map((_, i) => i);
+
+  return [
+    shift(start, first.n, hw), ...corners.map((i) => mitre(legs, i, hw)), shift(end, last.n, hw),
+    shift(end, last.n, -hw), ...corners.reverse().map((i) => mitre(legs, i, -hw)), shift(start, first.n, -hw),
+  ];
+}
+
+/** Build the closed outline of a polyline arrow with mitred corners and a triangular head. */
+function arrowOutline(from, to, knight, spec) {
+  const legs = moveLegs(from, to, knight);
+
+  if (!legs) return null;
 
   const hw = spec.width / 2;
   const last = legs[legs.length - 1];
@@ -173,27 +217,18 @@ function arrowOutline(from, to, knight, spec) {
 
   if (shaft < 0) return null;
 
-  const add = (p, v, s) => ({ x: p.x + v.x * s, y: p.y + v.y * s });
-  const shaftEnd = add(last.p, last.d, shaft);
-  const tip = add(last.p, last.d, shaft + headLen);
+  const shaftEnd = shift(last.p, last.d, shaft);
+  const tip = shift(last.p, last.d, shaft + headLen);
 
-  // mitre points at each interior corner: P + s * (n1 + n2) / (1 + d1 . d2)
-  const mitre = (i, s) => {
-    const l1 = legs[i], l2 = legs[i + 1];
-    const k = 1 + (l1.d.x * l2.d.x + l1.d.y * l2.d.y);
-    const f = Math.abs(k) < 1e-6 ? 1 : s / k;
-    return { x: l2.p.x + (l1.n.x + l2.n.x) * f, y: l2.p.y + (l1.n.y + l2.n.y) * f };
-  };
+  const left = [shift(legs[0].p, legs[0].n, hw)];
+  for (let i = 0; i < legs.length - 1; i++) left.push(mitre(legs, i, hw));
+  left.push(shift(shaftEnd, last.n, hw));
 
-  const left = [add(legs[0].p, legs[0].n, hw)];
-  for (let i = 0; i < legs.length - 1; i++) left.push(mitre(i, hw));
-  left.push(add(shaftEnd, last.n, hw));
+  const head = [shift(shaftEnd, last.n, spec.headWidth / 2), tip, shift(shaftEnd, last.n, -spec.headWidth / 2)];
 
-  const head = [add(shaftEnd, last.n, spec.headWidth / 2), tip, add(shaftEnd, last.n, -spec.headWidth / 2)];
-
-  const right = [add(shaftEnd, last.n, -hw)];
-  for (let i = legs.length - 2; i >= 0; i--) right.push(mitre(i, -hw));
-  right.push(add(legs[0].p, legs[0].n, -hw));
+  const right = [shift(shaftEnd, last.n, -hw)];
+  for (let i = legs.length - 2; i >= 0; i--) right.push(mitre(legs, i, -hw));
+  right.push(shift(legs[0].p, legs[0].n, -hw));
 
   return [...left, ...head, ...right];
 }
@@ -434,7 +469,7 @@ export function createBoard(scene, matSet, settings = {}) {
   // what the overlays show, so a view-mode switch can rebuild them at the new heights
   const cur = {
     selected: null, targets: [], captures: [], lastMove: null, check: null,
-    highlights: [], arrows: [], preview: null, engine: null,
+    highlights: [], arrows: [], preview: null, engine: null, ghost: null,
   };
 
   const arrowColors = { ...DEFAULT_ARROW_COLORS, ...(settings.arrowColors || {}) };
@@ -765,6 +800,20 @@ export function createBoard(scene, matSet, settings = {}) {
   engineGroup.name = 'engineArrow';
   overlays.add(engineGroup);
 
+  const ghostGroup = new THREE.Group();
+  ghostGroup.name = 'ghostMarks';
+  const ghostLines = new THREE.Group();
+  const ghostSquares = new THREE.Group();
+  ghostGroup.add(ghostLines, ghostSquares);
+  overlays.add(ghostGroup);
+
+  const ghostMats = {
+    trail: trackLayer(flatMat('#ffffff', GHOST_OPACITY.trail), 'ghostTrail'),
+    arrow: trackLayer(flatMat('#ffffff', GHOST_OPACITY.arrow), 'ghostArrow'),
+    control: flatMat('#ffffff', GHOST_OPACITY.control),
+    hit: flatMat('#ffffff', GHOST_OPACITY.hit),
+  };
+
   function resolveColor(name) {
     if (typeof name === 'string' && arrowColors[name]) return arrowColors[name];
     if (typeof name === 'string' && HEX_RE.test(name)) return name;
@@ -926,6 +975,46 @@ export function createBoard(scene, matSet, settings = {}) {
     if (cur.engine) addArrowMesh(engineGroup, { ...cur.engine, source: 'engine' }, 'engine');
   }
 
+  function addGhostLine(outline, name, material, key) {
+    if (!outline) return;
+
+    const mesh = new THREE.Mesh(outlineToGeometry(outline, L(key).y), material);
+    mesh.renderOrder = L(key).ro;
+    mesh.name = name;
+    ghostLines.add(mesh);
+  }
+
+  function addGhostSquare(square, name, material, key) {
+    const mesh = new THREE.Mesh(planeGeo, material);
+    mesh.name = name + square;
+    if (placeFlat(mesh, square, key)) ghostSquares.add(mesh);
+
+    return mesh;
+  }
+
+  function applyGhost() {
+    clearGroup(ghostLines, true);
+    clearGroup(ghostSquares, false);
+
+    if (!cur.ghost) return;
+
+    const { trails, arrow, controls, check } = cur.ghost;
+
+    for (const t of trails) {
+      addGhostLine(ribbonOutline(t.from, t.to, t.knight, GHOST_TRAIL_WIDTH), `ghost-trail-${t.from}${t.to}`, ghostMats.trail, 'ghostTrail');
+    }
+
+    if (arrow) {
+      addGhostLine(arrowOutline(arrow.from, arrow.to, arrow.knight, spec('user')), `ghost-arrow-${arrow.from}${arrow.to}`, ghostMats.arrow, 'ghostArrow');
+    }
+
+    for (const c of controls) {
+      if (c.square !== check) addGhostSquare(c.square, 'ghost-control-', c.hit ? ghostMats.hit : ghostMats.control, 'highlight');
+    }
+
+    if (check) addGhostSquare(check, 'ghost-check-', checkMat, 'check').scale.copy(checkMesh.scale);
+  }
+
   // the flattened 2D frame top still sits above LABEL_Y, so the strips lift by the same amount
   const LABEL_LIFT_2D = FRAME_TOP * (FRAME_FLATTEN_2D - 1);
 
@@ -1025,6 +1114,13 @@ export function createBoard(scene, matSet, settings = {}) {
       applyEngine();
     },
 
+    /** A ghost line's trails, arrow, controlled squares and check, in the line's colour; null clears. */
+    setGhostMarks(frame, { color } = {}) {
+      cur.ghost = frame || null;
+      if (frame && color) for (const m of Object.values(ghostMats)) m.color.set(color);
+      applyGhost();
+    },
+
     /** Switch '2d' / '3d'; overlays are rebuilt in place so they survive the switch. */
     setViewMode(m) {
       const next = m === '2d' ? '2d' : '3d';
@@ -1051,6 +1147,7 @@ export function createBoard(scene, matSet, settings = {}) {
       applyArrows();
       applyPreview();
       applyEngine();
+      applyGhost();
       placeNote();
 
       return viewMode;
@@ -1125,6 +1222,8 @@ export function createBoard(scene, matSet, settings = {}) {
       clearGroup(arrowsGroup, true);
       clearGroup(previewGroup, true);
       clearGroup(engineGroup, true);
+      clearGroup(ghostLines, true);
+      clearGroup(ghostSquares, false);
       clearGroup(dotsGroup, false);
       clearGroup(highlightsGroup, false);
 
@@ -1133,6 +1232,7 @@ export function createBoard(scene, matSet, settings = {}) {
       for (const m of [fileMat, rankMat, fileGilt, rankGilt, mitreMat, selectedMat, lastMoveMat, checkMat, dotsMat, ringMat]) m.dispose();
       for (const m of highlightMats.values()) m.dispose();
       for (const m of arrowMats.values()) m.dispose();
+      for (const m of Object.values(ghostMats)) m.dispose();
 
       highlightMats.clear();
       arrowMats.clear();
@@ -1144,8 +1244,8 @@ export function createBoard(scene, matSet, settings = {}) {
 
   // every setter changes what is drawn, so each asks for a full frame
   for (const name of ['setCoordinates', 'setOrientation', 'setSelected', 'setLegalTargets', 'setLastMove', 'setCheck',
-    'setHighlights', 'setArrows', 'setPreviewArrow', 'setEngineArrow', 'setViewMode', 'setNoteLabel', 'setMaterials',
-    'setUnlit', 'setArrowColors', 'setOverlayColors', 'dispose']) {
+    'setHighlights', 'setArrows', 'setPreviewArrow', 'setEngineArrow', 'setGhostMarks', 'setViewMode',
+    'setNoteLabel', 'setMaterials', 'setUnlit', 'setArrowColors', 'setOverlayColors', 'dispose']) {
     const fn = board[name];
 
     board[name] = function (...args) {

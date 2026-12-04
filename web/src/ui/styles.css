@@ -27,6 +27,8 @@
   --panel-w: 380px;
   --panel-h: 40vh;
   --rail: 44px;
+  --ghost: #B89CFF;
+  --ghost-tint: 45%;
   --stage-bg: radial-gradient(ellipse at 50% 45%, var(--bg-2) 0%, var(--bg) 100%);
 }
 
@@ -54,6 +56,7 @@
     --eval-b: #0F1114;
     --sq-l: #B9A78A;
     --sq-d: #6E5439;
+    --ghost-tint: 100%;
   }
 }
 
@@ -80,6 +83,7 @@
   --eval-b: #0F1114;
   --sq-l: #B9A78A;
   --sq-d: #6E5439;
+  --ghost-tint: 100%;
 }
 
 /* ---------- page shell ---------- */
@@ -2162,6 +2166,194 @@ kbd {
 
 .b-tabs.b-off {
   opacity: 0.5;
+}
+
+/* ---------- ghost mode: button and strip ---------- */
+.tb-btn.tb-ghost[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ghost) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ghost) 55%, transparent);
+  color: color-mix(in srgb, var(--ghost) var(--ghost-tint), var(--ink));
+}
+
+/* Above the status chip and under the topbar, whose rows win when there is no room. */
+.ghost-strip {
+  --c: var(--ghost);
+  position: absolute;
+  left: 50%;
+  bottom: 56px;
+  z-index: 19;
+  width: min(820px, calc(100% - 24px));
+  transform: translateX(-50%);
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+/* Both scroll when long. Positioned so an item's offsetLeft is measured from its row. */
+.ghost-lines, .ghost-tokens {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ghost-msg {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.ghost-chip {
+  flex: none;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  font: 500 13px var(--mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.ghost-chip i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.ghost-chip[aria-pressed="true"] {
+  background: var(--panel-2);
+  border-color: var(--c);
+  color: var(--ink);
+}
+
+.ghost-copy {
+  flex: none;
+}
+
+.ghost-nav {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-2);
+}
+
+.ghost-chip:hover, .ghost-nav:hover, .ghost-tok:hover {
+  background: var(--bg-2);
+  color: var(--ink);
+}
+
+.ghost-nav .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ghost-steps {
+  flex: 0 0 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ghost-tok {
+  position: relative;
+  flex: none;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: 13px var(--mono);
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.ghost-tok.past {
+  color: var(--ink-2);
+}
+
+.ghost-tok[aria-current] {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+
+.ghost-tok[aria-current]::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--c);
+}
+
+.ghost-note {
+  flex: 1 1 100%;
+  min-width: 0;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  font: 13px var(--mono);
+  color: var(--ink);
+}
+
+.ghost-note b {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--c) var(--ghost-tint), var(--ink));
+}
+
+.ghost-strip.waiting .ghost-steps, .ghost-strip.waiting .ghost-note {
+  visibility: hidden;
+}
+
+/* Drawn inside, so the scrolling rows cannot clip it. */
+.ghost-chip:focus-visible, .ghost-tok:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Too narrow for three lines and Copy on one row: Copy moves beside the current move. */
+@container (max-width: 520px) {
+  .ghost-copy {
+    order: 2;
+  }
+
+  .ghost-note {
+    flex-basis: 0;
+    order: 1;
+  }
 }
 
 /* ---------- lighting sliders ---------- */

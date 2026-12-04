@@ -562,3 +562,92 @@ test('the stand-in desk moves tabs and reopens closed ones as the program does',
 
   pr.done();
 });
+
+const CARO = 'rnbqkbnr/pp2pppp/2p5/8/3PN3/8/PPP2PPP/R1BQKBNR b KQkq - 0 4';
+const opsSent = pr => pr.sent().map(i => [i.op, i.tab]);
+
+test('copyLine puts the line on a new board, shows it whole, and leaves the match on the old one running', () => {
+  const pr = deskProgram(1);
+  const [a] = pr.pages;
+
+  a.st.actions.playMove('e2e4');
+  pr.pump();
+  a.remote.startMatch({ white: 'human', black: 'ai' });
+  pr.pump();
+
+  const before = { game: pr.desk.table('t1').snapshot(), match: pr.desk.table('t1').matchBody() };
+  a.st.actions.setOrientation('black');
+  a.events.length = 0;
+  pr.clearSent();
+
+  assert.equal(a.remote.copyLine({ fen: CARO, moves: ['c8f5', 'e4g3'] }), true);
+  assert.equal(a.remote.copyLine({ fen: CARO, moves: [] }), false, 'a second press while copying does nothing');
+  pr.pump();
+
+  assert.deepEqual(opsSent(pr), [['tab_new', undefined], ['new_game', 't2'], ['play', 't2'], ['play', 't2']]);
+  assert.deepEqual(pr.desk.tabs().map(t => t.id), ['t1', 't2']);
+  assert.deepEqual(pr.desk.table('t2').game.mainline().slice(1).map(n => n.san), ['Bf5', 'Ng3']);
+
+  assert.equal(a.remote.shownTab(), 't2');
+  assert.deepEqual(a.events, ['load'], 'the board is shown once, finished');
+  assert.equal(gameSignature(a.st.state.game), snapshotSignature(pr.desk.table('t2').snapshot()));
+  assert.equal(a.st.state.orientation, 'black');
+
+  assert.deepEqual({ game: pr.desk.table('t1').snapshot(), match: pr.desk.table('t1').matchBody() }, before);
+  assert.deepEqual(a.toasts, []);
+
+  pr.done();
+});
+
+test('copyLine stops at a refused move and the page shows what the program holds', () => {
+  const pr = deskProgram(1);
+  const [a] = pr.pages;
+
+  a.remote.copyLine({ fen: CARO, moves: ['c8f5', 'a1a8', 'e4g3'] });
+  pr.pump();
+
+  assert.deepEqual(pr.desk.table('t2').game.mainline().slice(1).map(n => n.san), ['Bf5']);
+  assert.equal(gameSignature(a.st.state.game), snapshotSignature(pr.desk.table('t2').snapshot()));
+  assert.equal(a.toasts.length, 1);
+
+  pr.done();
+});
+
+test('copyLine with no room for a board stays on the old one; unconnected it is not shared', () => {
+  const pr = deskProgram(1);
+  const [a] = pr.pages;
+
+  while (pr.desk.tabs().length < 12) otherWindowMakesBoard(pr);
+  const shown = a.remote.shownTab();
+
+  a.remote.copyLine({ fen: CARO, moves: ['c8f5'] });
+  pr.pump();
+  assert.equal(a.remote.shownTab(), shown);
+  assert.deepEqual(a.toasts.map(t => t.text), [TAB_LIMIT_TEXT]);
+
+  a.ws.readyState = 3;
+  assert.equal(a.remote.copyLine({ fen: CARO, moves: ['c8f5'] }), false);
+  assert.match(a.toasts[1].text, /not shared/);
+
+  pr.done();
+});
+
+test('a connection lost while copying says so, and the page follows the program again', () => {
+  const pr = deskProgram(1);
+  const [a] = pr.pages;
+
+  a.remote.copyLine({ fen: CARO, moves: ['c8f5'] });
+  pr.deliver(a, a.ws.sent.shift());
+  assert.equal(a.remote.shownTab(), 't1');
+
+  a.ws.onclose();
+  assert.equal(a.toasts.length, 1);
+  assert.match(a.toasts[0].text, /not shared/);
+
+  // As a reconnect would: the next frame is taken.
+  pr.desk.apply('view:9', { op: 'play', tab: 't2', move: 'e4' });
+  assert.equal(a.remote.copyLine({ fen: CARO, moves: [] }), false, 'not stuck on the first copy');
+  assert.equal(a.toasts.length, 2);
+
+  pr.done();
+});

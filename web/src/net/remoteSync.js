@@ -598,6 +598,7 @@ export function startRemoteSync(deps) {
   let shownTab = null; // the tab whose game the page shows
   let shownFrame = null; // the newest frame for that tab
   let rescue = null; // while a setup commit waits for its new board, what the page played meanwhile
+  let copying = false; // while a line is put on its new board, the page stays on the old one
   const tabMeta = new Map(); // tab id -> the page-only study fields and orientation
   const leaving = new Set(); // called before the page leaves a tab
   let boards = readBoards(null);
@@ -704,7 +705,7 @@ export function startRemoteSync(deps) {
     if (frameTab === shownTab) shownFrame = latest;
 
     // Never pull someone out of setup mode; its commit goes to the tab it was started on.
-    if (store.state.mode !== 'play' || rescue) return;
+    if (store.state.mode !== 'play' || rescue || copying) return;
 
     if (isTabSwitch(shownTab, latest)) {
       switchTo(frameTab);
@@ -832,7 +833,7 @@ export function startRemoteSync(deps) {
   }
 
   /** A game intent, stamped with the tab it was made for. */
-  const sendGame = (intent, tab) => post(tab === null ? intent : { ...intent, tab }, { game: true, tab });
+  const sendGame = (intent, tab, done) => post(tab === null ? intent : { ...intent, tab }, { game: true, tab, done });
 
   /** A tab intent, which names its own tab. */
   const sendTab = (intent, done) => post(intent, { game: false, tab: null, done });
@@ -1027,6 +1028,52 @@ export function startRemoteSync(deps) {
     backToSetup();
   }
 
+  /** Puts a position and a line played from it on a new board; false when it could not start. */
+  function copyLine({ fen, moves = [] } = {}) {
+    if (copying) return false;
+
+    const orientation = store.state.orientation;
+    const waiting = [...moves];
+    let tab = null;
+
+    const notShared = () => {
+      copying = false;
+      actions.toast(NOT_SHARED, 'error');
+      return false;
+    };
+
+    // Each step waits for the one before, so nothing is played past a refused move.
+    const playNext = msg => {
+      if (!msg) return notShared();
+
+      if (!msg.ok || !waiting.length) {
+        copying = false;
+        return true;
+      }
+
+      const play = { op: 'play', move: waiting.shift() };
+      if (isObject(msg.result) && Number.isInteger(msg.result.node)) play.from_node = msg.result.node;
+      return sendGame(play, tab, playNext) || notShared();
+    };
+
+    const onBoard = msg => {
+      if (!msg) return notShared();
+
+      tab = msg.ok && isObject(msg.result) && typeof msg.result.tab === 'string' ? msg.result.tab : null;
+
+      if (tab === null) {
+        copying = false;
+        return false;
+      }
+
+      tabMeta.set(tab, { orientation });
+      return sendGame({ op: 'new_game', fen }, tab, playNext) || notShared();
+    };
+
+    copying = !stopped;
+    return (copying && sendTab(NEW_BOARD, onBoard)) || notShared();
+  }
+
   let queuedGoto = null; // { node, tab }
   let gotoScheduled = false;
 
@@ -1206,6 +1253,7 @@ export function startRemoteSync(deps) {
 
     selectTab: id => sendTabControl({ op: 'tab_select', tab: id }),
     newTab: () => sendTabControl(NEW_BOARD),
+    copyLine,
     renameTab: (id, name) => sendTabControl({ op: 'tab_rename', tab: id, name: String(name) }),
     closeTab: id => sendTabControl({ op: 'tab_close', tab: id }),
     moveTab: (id, to) => sendTabControl({ op: 'tab_move', tab: id, to }),

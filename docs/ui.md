@@ -20,6 +20,7 @@ The panel, topbar, dialogs and keyboard bindings of the web board. Everything he
 - `keys.js` holds the global keyboard bindings and the cheat-sheet rows.
 - `playPanel.js` is used only when the page is connected to the Rukh program.
 - `boardTabs.js` is the board strip, also used only when connected. In code and CSS the program's tabs are "boards" (`b-tabs`), so they never mix with the panel's own tabs.
+- `ghostStrip.js` is the strip under the board that steps through ghost lines.
 - `styles.css` holds all UI styles.
 
 Every panel factory returns an object with at least `el`, `update` and `dispose`.
@@ -115,3 +116,16 @@ Start and Stop share one button. A click while the last control is still unanswe
 ## Styles
 
 Colours are defined only as tokens in the `:root` blocks, with a dark set under `prefers-color-scheme` and under `data-theme="dark"`.
+
+## Ghost lines
+
+Ghost mode lays a possible line over the live game. It never changes the game.
+
+- `core/ghostMode.js` holds the state: whether it is open, the lines, the line and the step. It takes up to three lines from the engine once, at depth 14 or when the search ends. If the engine was off, it is turned on for this and off again on close.
+- `core/ghostLine.js` turns a line into frames: where the ghosts stand, which real pieces are faded or hidden, the trails, the arrow, the squares the moved piece controls, and a check.
+- `main.js` gives each frame to `layer.setGhosts` and `board.setGhostMarks`, and hides the game's own marks while a frame is shown.
+- It closes when the position on the board changes, when setup opens, and when another board is shown.
+
+G opens and closes it. While it is open, Left and Right step, Up and Down change line, and Esc closes it.
+
+"Copy to new board" is shown only when the page is served by the program. It calls `remote.copyLine({ fen, moves })`, which makes a new board, sets the position and plays the moves one at a time. The page stays on the old board until the new one is complete.

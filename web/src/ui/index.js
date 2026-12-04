@@ -8,6 +8,7 @@ import { createIoPanel } from './ioPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
 import { createDialogs } from './dialogs.js';
 import { createClock } from './clock.js';
+import { createGhostStrip } from './ghostStrip.js';
 import { installKeys } from './keys.js';
 
 // 'clock:tick' is left out on purpose: ui/clock.js listens to it directly.
@@ -34,7 +35,7 @@ export function applyUiTheme(uiTheme) {
   else html.removeAttribute('data-theme');
 }
 
-export function mountUi({ store, actions, engine, ai, view, layer, board }) {
+export function mountUi({ store, actions, engine, ai, view, layer, board, ghost = null }) {
   const stage = document.getElementById('stage');
   const panelEl = document.getElementById('panel');
   const unsubs = [];
@@ -48,7 +49,8 @@ export function mountUi({ store, actions, engine, ai, view, layer, board }) {
 
   const dialogs = createDialogs({ store, actions });
   const layout = createLayout({ store, actions, view, panelEl });
-  const topbar = createTopbar({ store, actions, view, dialogs, stage });
+  const topbar = createTopbar({ store, actions, view, dialogs, stage, ghost });
+  const ghostStrip = ghost ? createGhostStrip({ ghost, stage }) : null;
   const clock = createClock({ store, actions });
   layout.clockSlot.appendChild(clock.el);
 
@@ -62,7 +64,7 @@ export function mountUi({ store, actions, engine, ai, view, layer, board }) {
   };
   for (const [name, p] of Object.entries(panels)) layout.pages[name].appendChild(p.el);
 
-  const disposeKeys = installKeys({ store, actions, dialogs });
+  const disposeKeys = installKeys({ store, actions, dialogs, ghost });
 
   const dirty = new Set();
   let raf = 0;
@@ -110,6 +112,8 @@ export function mountUi({ store, actions, engine, ai, view, layer, board }) {
     if (path === 'uiTheme') applyUiTheme(value);
   });
 
+  if (ghost) unsubs.push(ghost.onChange(() => mark(['topbar'])));
+
   sub('ui:change', () => {
     const active = store.state.ui.panel;
     if (panels[active]) mark([active]);
@@ -127,13 +131,14 @@ export function mountUi({ store, actions, engine, ai, view, layer, board }) {
     }
   }
 
-  /** Panels save what was typed for the board being left. */
+  /** Panels save what was typed for the board being left, and its ghost lines go. */
   function leaveBoard() {
+    if (ghost) ghost.close();
     for (const p of Object.values(panels)) if (typeof p.leave === 'function') p.leave();
   }
 
   return {
-    dialogs, layout, topbar, panels, clock, refresh, leaveBoard,
+    dialogs, layout, topbar, panels, clock, ghostStrip, refresh, leaveBoard,
     getSetupBrush: () => panels.io.getBrush(),
     dispose() {
       if (raf) cancelAnimationFrame(raf);
@@ -148,6 +153,7 @@ export function mountUi({ store, actions, engine, ai, view, layer, board }) {
 
       disposeKeys();
       for (const p of Object.values(panels)) p.dispose();
+      if (ghostStrip) ghostStrip.dispose();
       clock.dispose();
       topbar.dispose();
       layout.dispose();

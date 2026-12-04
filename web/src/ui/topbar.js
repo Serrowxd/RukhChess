@@ -3,7 +3,7 @@ import { el, icon, openMenu, closeMenu, segmented } from './layout.js';
 const LONG_PRESS_MS = 550;
 
 /** Mounts the topbar and status chip into `stage`. Returns { el, chip, update, dispose }. */
-export function createTopbar({ store, actions, view, dialogs, stage }) {
+export function createTopbar({ store, actions, view, dialogs, stage, ghost = null }) {
   const host = stage || document.getElementById('stage');
 
   const tb = (label, onClick, title, extra) => el('button', { type: 'button', class: 'tb-btn', title, onclick: onClick }, extra, label);
@@ -110,6 +110,9 @@ export function createTopbar({ store, actions, view, dialogs, stage }) {
   const dot = el('span', { class: 'dot' });
   const btnEngine = tb('Engine', () => actions.setSetting('engine.enabled', !store.state.settings.engine.enabled), 'Toggle Stockfish analysis (E)', dot);
 
+  const btnGhost = ghost ? tb('Ghost', () => ghost.toggle(), 'Ghost lines (G)') : null;
+  if (btnGhost) btnGhost.classList.add('tb-ghost');
+
   const btnCollapse = el('button', { type: 'button', class: 'tb-btn', title: 'Collapse / expand the panel', onclick: () => actions.toggleCollapsed() }, icon('right'));
 
   const bar = el('div', { class: 'topbar', role: 'toolbar', 'aria-label': 'Board controls' },
@@ -118,7 +121,7 @@ export function createTopbar({ store, actions, view, dialogs, stage }) {
     el('span', { class: 'sep' }),
     viewSeg, btnView,
     el('span', { class: 'sep' }),
-    btnMode, btnLegal, btnEngine,
+    btnMode, btnLegal, btnEngine, btnGhost,
     el('span', { class: 'sep' }),
     btnCollapse,
   );
@@ -143,6 +146,11 @@ export function createTopbar({ store, actions, view, dialogs, stage }) {
     btnEngine.setAttribute('aria-pressed', String(!!st.engine.enabled));
     dot.className = 'dot ' + (eng.available === false && st.engine.enabled ? 'unavailable' : st.engine.enabled ? (eng.thinking ? 'thinking' : 'on') : 'off');
     btnEngine.title = eng.available === false ? 'Stockfish is not available in this build' : (st.engine.enabled ? 'Stop the engine (E)' : 'Start Stockfish analysis (E)');
+
+    if (btnGhost) {
+      btnGhost.setAttribute('aria-pressed', String(ghost.state().on));
+      btnGhost.disabled = s.mode === 'setup';
+    }
 
     btnCollapse.replaceChildren(icon(s.ui.collapsed ? 'left' : 'right'));
     btnFlip.title = `Flip the board (F) — sitting as ${s.orientation}`;

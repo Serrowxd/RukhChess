@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createPiece, applyMaterials, setKind, isDirectional, bishopCut, disposePieceCaches } from './pieces.js';
-import { requestRedraw } from './redraw.js';
+import { createGhostPieces, materialState } from './ghostPieces.js';
+import { onRedraw, requestRedraw } from './redraw.js';
 
 const FILES = 'abcdefgh';
 const MOVE_MS = 220, CAPTURE_MS = 260, LIFT_MS = 110, DROP_MS = 130, SNAP_MS = 160;
@@ -13,6 +14,7 @@ const SPIN_MS = 700;            // matches view.rotateSeat's default duration
 const DEFAULT_SET_2D = 'glyph';
 const KNIGHT_TURN = 25 * Math.PI / 180;   // toward the board's centre line
 const BISHOP_TURN = 45 * Math.PI / 180;   // the mitre cut, three-quarter to its owner
+const MOVED_OPACITY = 0.5;      // a real piece that a ghost line moved or took
 const FADE_KEY = { fade: true };   // ticker keys (objects, never a piece group)
 const SPIN_KEY = { spin: true };
 
@@ -120,6 +122,9 @@ export function createPieceLayer(scene, matSet, settings = {}) {
   const dying = new Set();        // groups fading out (not raycast targets)
   const ticker = createTicker();
   let drag = null;                // { obj, square }
+  let ghostFrame = null;
+  let ghostColor = null;
+  const cloned = new Map();       // shared material -> its state when it was cloned (while ghosts are up)
 
   /** True for a flat token set: it is turned by the seat, not by the piece colour. */
   function flatSet() {
@@ -167,11 +172,16 @@ export function createPieceLayer(scene, matSet, settings = {}) {
     obj.rotation.y = yawFor(obj);
   }
 
-  function build(piece, square) {
+  function make(piece, square) {
     const obj = createPiece(piece.role, piece.color, currentSet, mats);
     obj.userData.square = square;
     applyFacing(obj);
     place(obj, square);
+    return obj;
+  }
+
+  function build(piece, square) {
+    const obj = make(piece, square);
     group.add(obj);
     return obj;
   }
@@ -195,7 +205,12 @@ export function createPieceLayer(scene, matSet, settings = {}) {
 
   /** Material.clone() drops own-property shader hooks, so they are copied across. */
   function cloneForFade(m) {
-    const c = m.clone();
+    if (ghostFrame && !cloned.has(m)) cloned.set(m, materialState(m));
+
+    // userData is shared, not copied: copying writes out every texture it holds
+    const c = new m.constructor().copy(Object.create(m, { userData: { value: {} } }));
+    c.userData = { ...m.userData };
+
     if (Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile')) c.onBeforeCompile = m.onBeforeCompile;
     if (Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey')) c.customProgramCacheKey = m.customProgramCacheKey;
     return c;
@@ -215,13 +230,25 @@ export function createPieceLayer(scene, matSet, settings = {}) {
     });
   }
 
-  // relative to each part's own opacity (the contact decal is already translucent)
+  // each piece fades as a solid: depth written, front faces only
+  function fadeAsSolid(obj) {
+    obj.traverse((o) => {
+      if (o.isMesh && o.userData.fadeMaterial && !o.userData.contactShadow) {
+        o.material.depthWrite = true;
+        o.material.side = THREE.FrontSide;
+      }
+    });
+  }
+
+  // relative to each part's own opacity (the contact decal is already translucent) and to a ghost line's fade
   function setOpacity(obj, v) {
+    const look = obj.userData.look === undefined ? 1 : obj.userData.look;
+
     obj.traverse((o) => {
       if (!o.isMesh || !o.userData.fadeMaterial) return;
 
       const orig = o.userData.fadeOriginal;
-      o.material.opacity = v * (orig && orig.transparent ? orig.opacity : 1);
+      o.material.opacity = v * look * (orig && orig.transparent ? orig.opacity : 1);
     });
   }
 
@@ -235,6 +262,69 @@ export function createPieceLayer(scene, matSet, settings = {}) {
       }
     });
   }
+
+  /** How solid the real piece on `square` is under the ghost line: 0 hidden .. 1 untouched. */
+  function lookOf(square, obj) {
+    if (!ghostFrame || (drag && drag.obj === obj)) return 1;
+    if (ghostFrame.hidden.includes(square)) return 0;
+    return ghostFrame.faded.includes(square) ? MOVED_OPACITY : 1;
+  }
+
+  function applyLooks() {
+    for (const [sq, obj] of bySquare) {
+      const look = lookOf(sq, obj);
+      obj.userData.look = look;
+      obj.visible = look > 0;
+
+      if (ticker.has(FADE_KEY)) continue;   // the running fade owns the clones; endFade comes back here
+
+      if (look > 0 && look < 1) {
+        beginFade(obj);
+        fadeAsSolid(obj);
+        setOpacity(obj, 1);
+      }
+      else releaseClonedMaterials(obj);
+    }
+  }
+
+  function endFade(pieces) {
+    for (const obj of pieces) releaseClonedMaterials(obj);
+    if (ghostFrame) applyLooks();
+  }
+
+  const ghosts = createGhostPieces(group, { make: (piece) => make(piece, piece.square), cloneMaterial: cloneForFade });
+
+  function rebuildGhosts() {
+    if (!ghostFrame) return;
+
+    ghosts.clear();
+    ghosts.show(ghostFrame, ghostColor);
+  }
+
+  // a palette, lighting or texture change edits the shared materials in place: the clones are made again
+  function followMaterials() {
+    if (!ghostFrame || !Array.from(cloned).some(([m, state]) => materialState(m) !== state)) return;
+
+    cloned.clear();
+    rebuildGhosts();
+
+    if (!ticker.has(FADE_KEY)) endFade(bySquare.values());
+    requestRedraw('content');
+  }
+
+  let following = false;
+
+  const stopFollowing = onRedraw((kind) => {
+    if (!ghostFrame || following || kind !== 'content') return;
+
+    following = true;
+
+    // the request is sent before the change is made
+    queueMicrotask(() => {
+      following = false;
+      followMaterials();
+    });
+  });
 
   function slide(obj, toSquare, duration, done) {
     const to = worldFor(toSquare);
@@ -316,6 +406,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
     }
 
     currentSet = next;
+    rebuildGhosts();
 
     const outgoing = [];
 
@@ -351,7 +442,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
         },
         done() {
           for (const obj of outgoing) removeNow(obj);
-          for (const obj of incoming) releaseClonedMaterials(obj);
+          endFade(incoming);
           resolve();
         },
       });
@@ -491,6 +582,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
         if (promote && bySquare.get(moverTo) === mover) {
           removeNow(mover);
           bySquare.set(moverTo, build(target, moverTo));
+          if (ghostFrame) applyLooks();
         }
       });
     }
@@ -651,15 +743,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
 
       for (const obj of pieces) {
         beginFade(obj);
-
-        // each piece fades as a solid: depth written, front faces only
-        obj.traverse((o) => {
-          if (o.isMesh && o.userData.fadeMaterial && !o.userData.contactShadow) {
-            o.material.depthWrite = true;
-            o.material.side = THREE.FrontSide;
-          }
-        });
-
+        fadeAsSolid(obj);
         setOpacity(obj, 0);
       }
 
@@ -668,7 +752,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
           duration, ease: easeOut,
           update(k) { for (const obj of pieces) setOpacity(obj, k); },
           done() {
-            for (const obj of pieces) releaseClonedMaterials(obj);
+            endFade(pieces);
             resolve();
           },
         });
@@ -679,7 +763,29 @@ export function createPieceLayer(scene, matSet, settings = {}) {
     setMaterials(next) {
       ticker.finish(FADE_KEY);   // a cross-fade is running on CLONED materials; land it before re-assigning
       mats = next;
-      for (const obj of bySquare.values()) applyMaterials(obj, mats);
+      cloned.clear();
+
+      for (const obj of bySquare.values()) {
+        releaseClonedMaterials(obj);
+        applyMaterials(obj, mats);
+      }
+
+      rebuildGhosts();
+    },
+
+    /** Lay a line's frame over the position: ghosts on top, the real pieces it moved faded or hidden. null clears. */
+    setGhosts(frame, { color } = {}) {
+      if (!frame && !ghostFrame) return;
+
+      ghostFrame = frame || null;
+      ghostColor = color || ghostColor;
+
+      if (ghostFrame) ghosts.show(ghostFrame, ghostColor);
+      else {
+        ghosts.clear();
+        cloned.clear();
+        applyLooks();
+      }
     },
 
     /** Top-level piece groups (raycast targets). Fading captures are excluded. */
@@ -697,6 +803,7 @@ export function createPieceLayer(scene, matSet, settings = {}) {
         }
         : defaultWorldFor;
 
+      rebuildGhosts();
       layer.settle();
     },
 
@@ -710,7 +817,11 @@ export function createPieceLayer(scene, matSet, settings = {}) {
       ticker.finish(SPIN_KEY);
 
       const from = spin;
-      const apply = () => { for (const obj of bySquare.values()) applyFacing(obj); };
+
+      const apply = () => {
+        for (const obj of bySquare.values()) applyFacing(obj);
+        ghosts.turn((piece) => yawFor({ userData: piece }));
+      };
 
       if (!animate || !flatSet() || Math.abs(target - from) < 1e-6) {
         spin = target;
@@ -757,6 +868,11 @@ export function createPieceLayer(scene, matSet, settings = {}) {
       ticker.dispose();
       drag = null;
 
+      stopFollowing();
+      ghostFrame = null;
+      ghosts.clear();
+      cloned.clear();
+
       for (const obj of Array.from(dying)) removeNow(obj);
 
       for (const obj of bySquare.values()) {
@@ -772,11 +888,12 @@ export function createPieceLayer(scene, matSet, settings = {}) {
 
   // every call that changes the meshes asks for a full frame
   for (const name of ['sync', 'lift', 'dragTo', 'drop', 'setSet', 'setSet2d', 'setViewMode', 'fadeIn', 'setMaterials',
-    'setSquareMapper', 'setOrientation', 'settle', 'dispose']) {
+    'setGhosts', 'setSquareMapper', 'setOrientation', 'settle', 'dispose']) {
     const fn = layer[name];
 
     layer[name] = function (...args) {
       const out = fn.apply(this, args);
+      if (ghostFrame) applyLooks();
       requestRedraw('content');
       return out;
     };

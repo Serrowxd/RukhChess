@@ -438,7 +438,7 @@ Every provider call includes the packet as the user message prefix + the user's 
 
 Files: `ui/index.js` (`mountUi({ store, actions, engine?, ai?, view?, pieces? }) → ui` — wires everything below), `ui/layout.js` (shell, tabs, responsive, resize handle),
 `ui/topbar.js`, `ui/moveList.js`, `ui/enginePanel.js`, `ui/aiPanel.js`, `ui/notesPanel.js`, `ui/ioPanel.js`, `ui/settingsPanel.js`,
-`ui/dialogs.js` (promotion picker, confirm, toast), `ui/keys.js` (← → ↑ ↓ Home End navigate; F flip; L legal toggle; E engine toggle; Esc deselect; Ctrl+Z = back), `styles.css`.
+`ui/dialogs.js` (promotion picker, confirm, toast), `ui/keys.js` (← → ↑ ↓ Home End navigate; F flip; L legal toggle; E engine toggle; G ghost lines; Esc deselect; Ctrl+Z = back), `styles.css`.
 `index.html` holds only the shell skeleton (`#app > #stage(canvas host) + #panel`); the ui module builds panel contents from JS.
 Move list: chess.com/lichess look — `1. e4 e5 2. Nf3` … variations inline in parentheses, indented, collapsible; current move highlighted;
 click = goto; right-click / … menu = promote / make main / delete from here; NAG glyphs; a small note icon when a node has a note;

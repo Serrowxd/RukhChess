@@ -128,6 +128,14 @@ Glass squares and the glass frame are opaque frosted glass, because three's tran
 
 The wood theme uses baked Blender textures when main.js hands them in, and the procedural grain otherwise. The palette then becomes a ratio tint relative to the theme's default. The lacquer's clearcoat roughness is varied by an uneven-polish map so a lamp's reflection breaks up instead of mirroring as a disc. The metal squares are only half metallic, so they take the lights as well as the reflection.
 
+## Ghosts (`ghostPieces.js`)
+
+`layer.setGhosts(frame, { color })` draws a line's ghosts over the position and fades or hides the real pieces it moved; `null` puts everything back. Ghosts are built from `createPiece` with their own copies of the materials, and are never in `pieceObjects()`, so they cannot be picked.
+
+They neither cast nor receive shadows. The shadow map is VSM, and three.js also draws receivers into a VSM map, so a ghost that receives would still throw a shadow.
+
+`board.setGhostMarks(frame, { color })` draws the trails, the arrow, the controlled squares and a check in the board's own overlay group.
+
 ## Glow (`glow.js`)
 
 The glow surrounds only what gives off light (Estate's lit windows and lamps). A plain bloom would also flare every bright highlight, which is far brighter than a window. Instead the scene is drawn a second time, small, with every emissive material replaced by its bare emission and everything else black. That is blurred at a quarter and an eighth of the canvas and added over the finished frame. With nothing emissive in view the pass is skipped.

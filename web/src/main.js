@@ -9,6 +9,7 @@ import { createPieceLayer } from './three/pieceLayer.js';
 import { ensureModeledSet, isModeledSet, setSetsUnlit } from './three/pieces.js';
 import { createInteraction } from './three/interact.js';
 import { mountUi } from './ui/index.js';
+import { createGhostMode } from './core/ghostMode.js';
 import { createEngine } from './engine/stockfish.js';
 import { createAi } from './ai/chat.js';
 import { createMcpBridge } from './ai/mcpBridge.js';
@@ -100,7 +101,8 @@ const engine = createEngine(store, actions);
 actions.registerEngine(engine); // lets self-play delegate to Stockfish
 const ai = createAi(store, actions);
 const mcp = createMcpBridge(store, actions); // inert until enable()
-const ui = mountUi({ store, actions, engine, ai, mcp, view, layer, board });
+const ghost = createGhostMode({ store, actions });
+const ui = mountUi({ store, actions, engine, ai, mcp, view, layer, board, ghost });
 installApi({ store, actions, engine, ai, mcp, view, board, layer });
 
 // Self-play against "AI over MCP" turns the bridge on; nothing here turns it off.
@@ -119,11 +121,12 @@ function syncSafeArea() {
     return r && r.height ? r : null;
   };
 
-  const bar = rect('.topbar'), chip = rect('.chip');
+  const bar = rect('.topbar');
+  const low = [rect('.chip'), rect('.ghost-strip')].filter(Boolean).map(r => r.top);
 
   view.setSafeArea({
     top: bar ? Math.max(0, bar.bottom - st.top + PAD) : 0,
-    bottom: chip ? Math.max(0, st.bottom - chip.top + PAD) : 0,
+    bottom: low.length ? Math.max(0, st.bottom - Math.min(...low) + PAD) : 0,
   });
 }
 
@@ -132,7 +135,7 @@ syncSafeArea();
 if (typeof ResizeObserver === 'function') {
   const safeRo = new ResizeObserver(() => syncSafeArea());
   safeRo.observe(stage);
-  for (const el of stage.querySelectorAll('.topbar, .chip')) safeRo.observe(el);
+  for (const el of stage.querySelectorAll('.topbar, .chip, .ghost-strip')) safeRo.observe(el);
 }
 
 // The UI owns the toast listener from here on.
@@ -161,7 +164,7 @@ let lastEngineArrow;
 function syncEngineArrow() {
   const s = store.state;
   const st = s.settings;
-  const uci = s.mode === 'play' && st.showEngineArrow && s.engine.enabled && s.engine.bestMove ? s.engine.bestMove : null;
+  const uci = !ghost.state().on && s.mode === 'play' && st.showEngineArrow && s.engine.enabled && s.engine.bestMove ? s.engine.bestMove : null;
   if (uci === lastEngineArrow) return;
 
   lastEngineArrow = uci;
@@ -173,7 +176,7 @@ function syncAnnotations() {
   const node = s.game.current;
   const st = s.settings;
 
-  if (s.mode === 'setup') {
+  if (s.mode === 'setup' || ghost.frame()) {
     board.setLastMove(null, null);
     board.setCheck(null);
     board.setArrows([]);
@@ -201,6 +204,15 @@ function syncPosition(reason, move) {
   layer.sync(currentPieces(), { animateFrom: animate ? move : null, instant: !animate });
   syncAnnotations();
 }
+
+ghost.onChange(() => {
+  const frame = ghost.frame();
+  const look = { color: ghost.color() };
+
+  layer.setGhosts(frame, look);
+  board.setGhostMarks(frame, look);
+  syncAnnotations();
+});
 
 // Store subscriptions
 
@@ -320,6 +332,7 @@ store.on('settings:change', ({ path, value, settings: st }) => {
 // Never lose a move made just before the tab closes.
 window.addEventListener('pagehide', () => {
   try {
+    ghost.close();
     actions.autosave();
   } catch (e) {}
 });
@@ -376,6 +389,7 @@ connectRemoteSync({ store, actions, mcp }).then(remote => {
   if (!remote) return;
 
   remote.beforeSwitch(() => ui.leaveBoard());
+  ui.ghostStrip.setRemote(remote);
 
   try {
     mountRemotePlay({ remote, ui });
@@ -391,4 +405,4 @@ connectRemoteSync({ store, actions, mcp }).then(remote => {
 });
 
 // Debug handle, not part of the public API.
-window.__chessboard = { store, actions, view, board, layer, engine, ai, mcp, ui, interaction, matSet: () => matSet };
+window.__chessboard = { store, actions, view, board, layer, engine, ai, mcp, ui, interaction, ghost, matSet: () => matSet };
