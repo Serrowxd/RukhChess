@@ -47,5 +47,19 @@ export function createApi(fetch = globalThis.fetch.bind(globalThis)) {
       headers: { ...HEADERS, 'Content-Type': 'application/json' },
       body: JSON.stringify(change),
     }),
+
+    analysis: () => call(fetch, '/api/coach/analysis', { headers: HEADERS }),
+
+    pause: () => call(fetch, '/api/coach/analysis/pause', { method: 'POST', headers: HEADERS }),
+
+    resume: () => call(fetch, '/api/coach/analysis/continue', { method: 'POST', headers: HEADERS }),
+
+    check: () => call(fetch, '/api/coach/check', { headers: HEADERS }),
+
+    verdict: (id, verdict) => call(fetch, '/api/coach/check', {
+      method: 'POST',
+      headers: { ...HEADERS, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, verdict }),
+    }),
   };
 }

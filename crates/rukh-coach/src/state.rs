@@ -1,14 +1,26 @@
-//! `state.json`: the program's counters.
+//! `state.json`: the program's counters, and the engine's measured speed with its tier.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::batch::MAX_ID;
+use crate::tier::is_tier;
 use crate::version::{load, Loaded};
 
 pub const STATE_VERSION: u32 = 1;
+
+const ENGINE_NPS: &str = "engine_nps";
+
+const TIER: &str = "tier";
+
+/// The engine's speed test, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineSpeed {
+    pub nps: u64,
+    pub tier: u64,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
@@ -70,6 +82,19 @@ impl State {
 
     pub fn take_batch(&mut self) -> Option<u64> {
         take(&mut self.next_batch)
+    }
+
+    /// Kept among the unknown fields, so a damaged value is passed over and never loses the counters.
+    pub fn engine_speed(&self) -> Option<EngineSpeed> {
+        let nps = self.extra.get(ENGINE_NPS).and_then(Value::as_u64)?;
+        let tier = self.extra.get(TIER).and_then(Value::as_u64)?;
+
+        (nps > 0 && is_tier(tier)).then_some(EngineSpeed { nps, tier })
+    }
+
+    pub fn set_engine_speed(&mut self, speed: EngineSpeed) {
+        self.extra.insert(ENGINE_NPS.to_string(), json!(speed.nps));
+        self.extra.insert(TIER.to_string(), json!(speed.tier));
     }
 }
 

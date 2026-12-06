@@ -4,7 +4,7 @@ import { words } from '../src/coach/words.js';
 import {
   gameRow, gameRows, gamesSummary, thisWeek, lastGames, ratingSeries, monthChange, todaySpeed, ratingCard,
   progressState, progressSentence, progressView, chips, coachLine, importLine, refusalLine, fileRefusal,
-  namesPicker, chartModel, timeText, outcome, dayWord, IMPORT_LIMIT,
+  namesPicker, chartModel, timeText, outcome, dayWord, stripView, IMPORT_LIMIT,
 } from '../src/coach/model.js';
 
 const NOW = new Date(2026, 11, 6, 15, 0).getTime();
@@ -79,6 +79,43 @@ test('games table: an unknown side shows both names and the plain score', () => 
 test('games table: a name full of markup stays plain text', () => {
   const row = gameRow(game({ you: null, white: { bot: false, name: '<img src=x onerror=alert(1)>', rating: null } }));
   assert.ok(row.opponent.text.includes('<img src=x onerror=alert(1)>'));
+});
+
+test('games table: accuracy as a whole number and the grade word, empty when not analysed', () => {
+  const row = gameRow(game({ accuracy: 71.4, grade: 'great' }));
+
+  assert.equal(row.accuracy, '71');
+  assert.deepEqual(row.grade, { key: 'great', text: words.grades.great });
+
+  assert.equal(gameRow(game({ accuracy: 89.6, grade: 'tough' })).accuracy, '90');
+  assert.equal(gameRow(game({ accuracy: 89.6, grade: 'tough' })).grade.text, words.grades.tough);
+
+  const fresh = gameRow(game({ accuracy: null, grade: null }));
+  assert.equal(fresh.accuracy, '');
+  assert.equal(fresh.grade, null);
+
+  assert.equal(gameRow(game()).accuracy, '');
+  assert.equal(gameRow(game({ grade: 'brilliant' })).grade, null);
+});
+
+test('the strip: running, paused, finished, idle, and no answer', () => {
+  const at = body => stripView({ ok: true, body });
+
+  assert.deepEqual(at({ done: 37, total: 500, paused: false, running: true }),
+    { text: words.strip.running(37, 500), button: words.strip.pause, action: 'pause' });
+
+  assert.deepEqual(at({ done: 37, total: 500, paused: true, running: false }),
+    { text: words.strip.paused(37, 500), button: words.strip.continue, action: 'continue' });
+
+  assert.deepEqual(at({ done: 37, total: 500, paused: true, running: true }).action, 'continue');
+
+  assert.equal(at({ done: 37, total: 500, paused: false, running: false }), null);
+  assert.equal(at({ done: 500, total: 500, paused: false, running: true }), null);
+  assert.equal(at({ done: 500, total: 500, paused: true, running: false }), null);
+  assert.equal(at({ done: 0, total: 0, paused: false, running: true }), null);
+
+  assert.equal(stripView({ ok: false, error: { code: 'http_404', message: '' } }), null);
+  assert.equal(stripView(null), null);
 });
 
 test('games table shows 50 rows and says when there are more', () => {

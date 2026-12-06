@@ -3,7 +3,7 @@ import { words } from './words.js';
 import { gameRows, gamesSummary, namesPicker } from './model.js';
 import { importBox, namesPickerView } from './importBox.js';
 
-const COLUMNS = ['date', 'site', 'opponent', 'time', 'result'];
+const COLUMNS = ['date', 'site', 'opponent', 'time', 'result', 'accuracy', 'grade'];
 
 function rowView(r) {
   const tr = el('tr');
@@ -20,7 +20,10 @@ function rowView(r) {
   const res = el('td', 'outcome');
   res.append(el('span', r.result.known ? r.result.outcome : 'score', r.result.text));
 
-  tr.append(opp, el('td', 'tc', r.time), res);
+  const grade = el('td', 'grade');
+  if (r.grade) grade.append(el('span', 'pill ' + r.grade.key, r.grade.text));
+
+  tr.append(opp, el('td', 'tc', r.time), res, el('td', 'acc', r.accuracy), grade);
   return tr;
 }
 

@@ -217,13 +217,18 @@ pub fn is_temp_file(name: &str) -> bool {
 
 /// The instance id `/api/hello` gives on `127.0.0.1:<port>`, by a GET written by hand.
 pub async fn hello_instance(port: u16) -> Option<String> {
-    tokio::time::timeout(HELLO_TIMEOUT, ask_hello(port))
+    hello_fields(port, &["instance"]).await?.pop()
+}
+
+/// The string fields `keys` of `/api/hello` on `127.0.0.1:<port>`, in order; None unless all are there.
+pub async fn hello_fields(port: u16, keys: &[&str]) -> Option<Vec<String>> {
+    tokio::time::timeout(HELLO_TIMEOUT, ask_hello(port, keys))
         .await
         .ok()
         .flatten()
 }
 
-async fn ask_hello(port: u16) -> Option<String> {
+async fn ask_hello(port: u16, keys: &[&str]) -> Option<Vec<String>> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
 
     let request =
@@ -233,21 +238,27 @@ async fn ask_hello(port: u16) -> Option<String> {
     let mut answer = Vec::new();
     let mut chunk = [0u8; 1024];
     loop {
-        if let Some(instance) = instance_in(&answer) {
-            return Some(instance);
+        if let Some(fields) = fields_in(&answer, keys) {
+            return Some(fields);
         }
 
         let n = stream.read(&mut chunk).await.ok()?;
         if n == 0 || answer.len() > 64 * 1024 {
-            return instance_in(&answer);
+            return fields_in(&answer, keys);
         }
         answer.extend_from_slice(&chunk[..n]);
     }
 }
 
-fn instance_in(answer: &[u8]) -> Option<String> {
+fn fields_in(answer: &[u8], keys: &[&str]) -> Option<Vec<String>> {
     let text = String::from_utf8_lossy(answer);
-    let start = text.find("\"instance\":\"")? + "\"instance\":\"".len();
+
+    keys.iter().map(|key| field_in(&text, key)).collect()
+}
+
+fn field_in(text: &str, key: &str) -> Option<String> {
+    let marker = format!("\"{key}\":\"");
+    let start = text.find(&marker)? + marker.len();
     let rest = &text[start..];
     let end = rest.find('"')?;
 

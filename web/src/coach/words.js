@@ -96,7 +96,8 @@ export const words = {
       text: 'text',
     },
     importGames: 'Import games',
-    columns: { date: 'Date', site: 'Site', opponent: 'Opponent', time: 'Time', result: 'Result' },
+    columns: { date: 'Date', site: 'Site', opponent: 'Opponent', time: 'Time', result: 'Result', accuracy: 'Accuracy', grade: 'Grade' },
+    accuracy: n => String(Math.round(n)),
     versus: (white, black) => `${white} – ${black}`,
     score: result => String(result).replace(/1\/2/g, '½').replace('-', '–'),
     more: 'More',
@@ -123,6 +124,50 @@ export const words = {
     undone: 'Import undone.',
     whichPlayer: 'Which player are you?',
     more: 'More',
+  },
+
+
+  strip: {
+    running: (done, total) => `Analysing your games: ${done} of ${total}.`,
+    paused: (done, total) => `Analysis paused: ${done} of ${total}.`,
+    pause: 'Pause',
+    continue: 'Continue',
+  },
+
+
+  grades: {
+    great: 'Great',
+    good: 'Good',
+    okay: 'Okay',
+    tough: 'Tough',
+  },
+
+
+  check: {
+    title: 'Check the coach',
+    progress: (done, total) => `${done} of ${total} checked`,
+
+    kinds: {
+      took_bait: 'Took the bait',
+      missed_sacrifice: 'Missed their sacrifice',
+      missed_threat: 'Missed a threat',
+      hung_piece: 'Left a piece unguarded',
+      missed_tactic: 'Missed a tactic',
+      missed_mate: 'Missed mate',
+      endgame: 'Endgame slip',
+      other: 'Other',
+      bait_left: 'Left the bait alone',
+      only_move: 'Found the only move',
+    },
+
+    better: move => `Better: ${move}`,
+    bait: move => `The bait: ${move}`,
+
+    verdicts: { right: 'Right', wrong: 'Wrong', unsure: 'Not sure' },
+
+    done: 'All checked. Thank you.',
+
+    pieces: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟︎' },
   },
 
 

@@ -17,6 +17,7 @@ import { installApi } from './ai/api.js';
 import { connectRemoteSync } from './net/remoteSync.js';
 import { mountRemotePlay } from './ui/playPanel.js';
 import { mountBoardTabs } from './ui/boardTabs.js';
+import { createEngineHost } from './engine/engineHost.js';
 
 const stage = document.getElementById('stage');
 const settings = () => store.state.settings;
@@ -391,6 +392,7 @@ connectRemoteSync({ store, actions, mcp }).then(remote => {
   remote.beforeSwitch(() => ui.leaveBoard());
   ui.ghostStrip.setRemote(remote);
   ui.topbar.showCoach(true);
+  createEngineHost({ kind: 'board' });
 
   try {
     mountRemotePlay({ remote, ui });

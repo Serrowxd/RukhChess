@@ -24,12 +24,12 @@ const QUIET: [&str; 12] = [
 static NEXT_FOLDER: AtomicU64 = AtomicU64::new(0);
 
 /// A fresh folder under the system temp folder, removed when the test ends.
-struct TempFolder {
-    path: PathBuf,
+pub(super) struct TempFolder {
+    pub(super) path: PathBuf,
 }
 
 impl TempFolder {
-    fn new(name: &str) -> TempFolder {
+    pub(super) fn new(name: &str) -> TempFolder {
         let n = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "rukh-coach-{name}-{}-{n}-{}",
@@ -41,20 +41,20 @@ impl TempFolder {
         TempFolder { path }
     }
 
-    fn coach(&self) -> PathBuf {
+    pub(super) fn coach(&self) -> PathBuf {
         self.path.join("coach")
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(super) fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.coach().join(relative))
             .unwrap_or_else(|e| panic!("read coach/{relative}: {e}"))
     }
 
-    fn json(&self, relative: &str) -> Value {
+    pub(super) fn json(&self, relative: &str) -> Value {
         serde_json::from_str(&self.read(relative)).expect("a JSON file")
     }
 
-    fn write(&self, relative: &str, text: &str) {
+    pub(super) fn write(&self, relative: &str, text: &str) {
         let path = self.coach().join(relative);
         fs::create_dir_all(path.parent().expect("a parent")).expect("make the folder");
         fs::write(path, text).expect("write the test file");
@@ -75,7 +75,7 @@ impl TempFolder {
     }
 
     /// Every path under the folder, relative and with forward slashes, folders included.
-    fn tree(&self) -> Vec<String> {
+    pub(super) fn tree(&self) -> Vec<String> {
         fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
             let Ok(entries) = fs::read_dir(dir) else {
                 return;
@@ -122,7 +122,7 @@ impl Drop for TempFolder {
     }
 }
 
-async fn serve_in(dir: &Path) -> Running {
+pub(super) async fn serve_in(dir: &Path) -> Running {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("bind a test port");
@@ -133,7 +133,7 @@ async fn serve_in(dir: &Path) -> Running {
 }
 
 /// One request written by hand with a body of raw bytes.
-async fn send(
+pub(super) async fn send(
     port: u16,
     path: &str,
     headers: &[(&str, String)],
@@ -206,12 +206,12 @@ fn json_headers() -> Vec<(&'static str, String)> {
     ]
 }
 
-async fn import(port: u16, text: &[u8]) -> (u16, Value) {
+pub(super) async fn import(port: u16, text: &[u8]) -> (u16, Value) {
     let (status, _, body) = send(port, "/api/coach/import/text", &text_headers(), text).await;
     (status, serde_json::from_str(&body).expect("a JSON answer"))
 }
 
-async fn post_json(port: u16, path: &str, body: Value) -> (u16, Value) {
+pub(super) async fn post_json(port: u16, path: &str, body: Value) -> (u16, Value) {
     let (status, _, text) = send(port, path, &json_headers(), body.to_string().as_bytes()).await;
     (status, serde_json::from_str(&text).expect("a JSON answer"))
 }
@@ -256,16 +256,16 @@ fn utc_time(i: usize) -> String {
     format!("{:02}:{:02}:{:02}", (i / 3600) % 24, (i / 60) % 60, i % 60)
 }
 
-struct Shape<'a> {
-    white: &'a str,
-    black: &'a str,
-    sans: &'a [&'a str],
-    result: &'a str,
-    termination: &'a str,
-    second: usize,
+pub(super) struct Shape<'a> {
+    pub(super) white: &'a str,
+    pub(super) black: &'a str,
+    pub(super) sans: &'a [&'a str],
+    pub(super) result: &'a str,
+    pub(super) termination: &'a str,
+    pub(super) second: usize,
 }
 
-fn lichess(shape: &Shape) -> String {
+pub(super) fn lichess(shape: &Shape) -> String {
     format!(
         "[Event \"Rated blitz game\"]\n[Site \"https://lichess.org/AbCd{:04}\"]\n[Date \"2026.10.12\"]\n\
          [White \"{}\"]\n[Black \"{}\"]\n[Result \"{}\"]\n[GameId \"AbCd{:04}\"]\n\
@@ -301,7 +301,7 @@ fn chess_com(shape: &Shape) -> String {
     text.replace('\n', "\r\n")
 }
 
-fn mate(second: usize) -> Shape<'static> {
+pub(super) fn mate(second: usize) -> Shape<'static> {
     Shape {
         white: "Maren Holt",
         black: "quill_fox",
@@ -312,7 +312,7 @@ fn mate(second: usize) -> Shape<'static> {
     }
 }
 
-fn quiet(second: usize) -> Shape<'static> {
+pub(super) fn quiet(second: usize) -> Shape<'static> {
     Shape {
         white: "Maren Holt",
         black: "quill_fox",
@@ -2151,7 +2151,7 @@ async fn a_persona_that_cannot_be_looked_at_is_never_replaced() {
 
 // ------------------------------------------------------------------ the list of games
 
-async fn list(port: u16) -> (u16, Value) {
+pub(super) async fn list(port: u16) -> (u16, Value) {
     let headers = [("X-Rukh", "1".to_string())];
     let (status, _, body) = raw(port, "GET", "/api/coach/games", &headers, "").await;
     (status, serde_json::from_str(&body).expect("a JSON answer"))
@@ -2269,6 +2269,9 @@ async fn a_listed_game_has_every_field_and_an_unknown_side_lists_both_players() 
             "reason": "resign",
             "plies": 12,
             "batch": "b0001",
+            "accuracy": null,
+            "grade": null,
+            "main": null,
         })
     );
 

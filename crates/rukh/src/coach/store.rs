@@ -19,16 +19,20 @@ use rukh_coach::profile::{
     add_names, default_profile, load_profile, my_names, profile_text, remove_names,
 };
 use rukh_coach::skip::Skipped;
-use rukh_coach::state::State;
+use rukh_coach::state::{EngineSpeed, State};
 use rukh_coach::text::TextGame;
 use rukh_coach::time::utc_text;
 use rukh_coach::version::Loaded;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::list::{choose, newest_first, row, Row};
+use super::list::{choose, newest_first, regrade, row, Row};
+
+mod analysed;
+
 use crate::hub::Hub;
 use crate::safe::{self, NewFailure};
+pub use analysed::{fnv64, DEFAULT_TIER};
 
 /// Tries at a free name before a write-once file gives up.
 const MAX_NAME_TRIES: usize = 1000;
@@ -42,6 +46,8 @@ pub enum Failure {
     NoGames,
     TooManyGames,
     UnknownBatch,
+    /// Not in the check's kept sample.
+    UnknownMoment,
     /// The program is stopping.
     Closed,
     /// A file was written by a newer Rukh, so nothing is written here.
@@ -328,7 +334,12 @@ impl Store {
 
     /// Temp files of writes a stopped program never finished go to `broken/` under their own names.
     fn set_temp_files_aside(&mut self) -> Result<(), Failure> {
-        let mut dirs = vec![self.root.clone(), self.path("games"), self.path("derived")];
+        let mut dirs = vec![
+            self.root.clone(),
+            self.path("games"),
+            self.path("derived"),
+            self.path("analysis"),
+        ];
         for batch in self.names_in(&self.path("imports"))? {
             dirs.push(self.path("imports").join(batch));
         }
@@ -778,25 +789,8 @@ impl Store {
 
     /// Every stored game, newest first; a file that is not a game is passed over.
     pub fn list_games(&mut self, now_ms: u64) -> Result<GamesAnswer, Failure> {
-        let files: Vec<(u64, String)> = self.game_files()?.into_iter().collect();
         let profile = self.profile(now_ms)?;
-
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
-        let per_worker = files.len().div_ceil(workers).max(1);
-
-        let mut games: Vec<Row> = std::thread::scope(|scope| {
-            let readers: Vec<_> = files
-                .chunks(per_worker)
-                .map(|part| scope.spawn(|| self.rows_of(part)))
-                .collect();
-
-            readers
-                .into_iter()
-                .flat_map(|reader| reader.join().unwrap_or_default())
-                .collect()
-        });
-
-        newest_first(&mut games);
+        let games = self.rows(self.tier())?;
         let choose = choose(&games);
 
         Ok(GamesAnswer {
@@ -807,12 +801,39 @@ impl Store {
         })
     }
 
-    fn rows_of(&self, files: &[(u64, String)]) -> Vec<Row> {
+    /// Every stored game's row with its analysis at this tier, newest first.
+    pub fn rows(&self, tier: u64) -> Result<Vec<Row>, Failure> {
+        let files: Vec<(u64, String)> = self.game_files()?.into_iter().collect();
+
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
+        let per_worker = files.len().div_ceil(workers).max(1);
+
+        let mut games: Vec<Row> = std::thread::scope(|scope| {
+            let readers: Vec<_> = files
+                .chunks(per_worker)
+                .map(|part| scope.spawn(|| self.rows_of(part, tier)))
+                .collect();
+
+            readers
+                .into_iter()
+                .flat_map(|reader| reader.join().unwrap_or_default())
+                .collect()
+        });
+
+        newest_first(&mut games);
+        regrade(&mut games);
+        Ok(games)
+    }
+
+    fn rows_of(&self, files: &[(u64, String)], tier: u64) -> Vec<Row> {
         files
             .iter()
             .filter_map(|(number, name)| {
                 let bytes = self.game_bytes(name).ok()?;
-                row(&game_id(*number), &bytes)
+                let mut row = row(&game_id(*number), &bytes)?;
+
+                self.add_analysis(&mut row, &bytes, tier);
+                Some(row)
             })
             .collect()
     }
@@ -867,6 +888,16 @@ impl Store {
             cleared_side,
             notices: self.take_notices(),
         })
+    }
+
+    pub fn engine_speed(&self) -> Option<EngineSpeed> {
+        self.state.engine_speed()
+    }
+
+    /// Stores the speed test and its tier in `state.json`, keeping every other field.
+    pub fn set_engine_speed(&mut self, speed: EngineSpeed) -> Result<(), Failure> {
+        self.state.set_engine_speed(speed);
+        self.write(&self.path("state.json"), self.state.to_text().as_bytes())
     }
 }
 

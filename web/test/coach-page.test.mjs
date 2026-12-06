@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -86,6 +86,8 @@ const { renderToday } = await import('../src/coach/today.js');
 const { renderProgress } = await import('../src/coach/progress.js');
 const { createApi } = await import('../src/coach/api.js');
 const { readTheme, applyTheme } = await import('../src/coach/theme.js');
+const { renderStrip } = await import('../src/coach/strip.js');
+const { stripView } = await import('../src/coach/model.js');
 
 const NOW = new Date(2026, 11, 6, 15, 0).getTime();
 const MARKUP = '<b onclick=x>Perrin</b>';
@@ -139,6 +141,79 @@ test('Games: headers, summary, More after 50 rows', () => {
   assert.equal(section.tags('tr').length, 51);
   assert.equal(section.find('more')[0].textContent, words.games.more);
   assert.equal(section.find('who').length, 0);
+});
+
+test('Games: accuracy and grade cells, a pill per grade, empty when not analysed', () => {
+  const section = new Element('section');
+  const games = [
+    game({ accuracy: 88.2, grade: 'great' }),
+    game({ accuracy: 79, grade: 'good' }),
+    game({ accuracy: 64.5, grade: 'okay' }),
+    game({ accuracy: 41.9, grade: 'tough' }),
+    game({ accuracy: null, grade: null }),
+  ];
+
+  renderGames(section, { data: data(games), ui, importState, handlers });
+
+  const ths = section.tags('th');
+  assert.equal(ths.at(-2).textContent, words.games.columns.accuracy);
+  assert.equal(ths.at(-1).textContent, words.games.columns.grade);
+
+  assert.deepEqual(section.find('acc').map(td => td.textContent), ['88', '79', '65', '42', '']);
+
+  const pills = section.find('pill');
+  assert.deepEqual(pills.map(p => p.className), ['pill great', 'pill good', 'pill okay', 'pill tough']);
+  assert.deepEqual(pills.map(p => p.textContent), [words.grades.great, words.grades.good, words.grades.okay, words.grades.tough]);
+
+  const last = section.find('grade').at(-1);
+  assert.equal(last.childNodes.length, 0);
+});
+
+test('the strip shows the line and its button, and hides when there is nothing to say', () => {
+  const node = new Element('div');
+  let acted = null;
+
+  renderStrip(node, stripView({ ok: true, body: { done: 3, total: 9, paused: false, running: true } }), a => { acted = a; });
+
+  assert.equal(node.hidden, false);
+  assert.equal(node.tags('p')[0].textContent, words.strip.running(3, 9));
+  node.tags('button')[0].click();
+  assert.equal(acted, 'pause');
+
+  renderStrip(node, stripView({ ok: true, body: { done: 3, total: 9, paused: true, running: false } }), a => { acted = a; });
+  assert.equal(node.tags('p')[0].textContent, words.strip.paused(3, 9));
+  assert.equal(node.tags('button')[0].textContent, words.strip.continue);
+  node.tags('button')[0].click();
+  assert.equal(acted, 'continue');
+
+  renderStrip(node, stripView({ ok: true, body: { done: 9, total: 9, paused: false, running: true } }), () => {});
+  assert.equal(node.hidden, true);
+  assert.equal(node.childNodes.length, 0);
+});
+
+test('the api calls the analysis and check routes', async () => {
+  const calls = [];
+  const fake = async (url, init = {}) => {
+    calls.push({ url, method: init.method || 'GET', header: init.headers && init.headers['X-Rukh'], body: init.body });
+    return { ok: true, status: 200, json: async () => ({ done: 1, total: 2 }) };
+  };
+
+  const api = createApi(fake);
+  await api.analysis();
+  await api.pause();
+  await api.resume();
+  await api.check();
+  await api.verdict('g0012@37', 'unsure');
+
+  assert.deepEqual(calls.map(c => [c.method, c.url, c.header]), [
+    ['GET', '/api/coach/analysis', '1'],
+    ['POST', '/api/coach/analysis/pause', '1'],
+    ['POST', '/api/coach/analysis/continue', '1'],
+    ['GET', '/api/coach/check', '1'],
+    ['POST', '/api/coach/check', '1'],
+  ]);
+
+  assert.deepEqual(JSON.parse(calls[4].body), { id: 'g0012@37', verdict: 'unsure' });
 });
 
 test('Games with no games opens the drop box', () => {
@@ -257,7 +332,10 @@ test('the page follows the board theme setting', () => {
 
 test('no visible words outside words.js, and no innerHTML', () => {
   const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'coach');
-  const files = readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'words.js');
+  const walk = sub => readdirSync(join(dir, sub)).flatMap(f => statSync(join(dir, sub, f)).isDirectory() ? walk(join(sub, f)) : [join(sub, f)]);
+  const files = walk('').filter(f => f.endsWith('.js') && f !== 'words.js');
+
+  assert.ok(files.some(f => f.includes('check')));
 
   for (const f of files) {
     const src = readFileSync(join(dir, f), 'utf8');

@@ -15,10 +15,10 @@ use crate::http::{AppState, PROTO};
 use crate::hub::{Frame, Hub};
 
 /// Larger messages under [`HARD_LIMIT_BYTES`] are refused with an ack.
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 /// Above this the socket is closed with code 1009.
-const HARD_LIMIT_BYTES: usize = 1024 * 1024;
+pub const HARD_LIMIT_BYTES: usize = 1024 * 1024;
 
 /// A page that stops reading for this long is dropped.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -137,7 +137,7 @@ pub async fn handle_message(hub: &Hub, who: &str, text: &str) -> Option<Ack> {
 }
 
 /// False means the socket is finished.
-async fn send_message(socket: &mut WebSocket, message: Message) -> bool {
+pub async fn send_message(socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await,
         Ok(Ok(()))
@@ -150,7 +150,7 @@ async fn send_frame(socket: &mut WebSocket, frame: &Frame, sent_rev: &mut u64) -
 }
 
 /// A message over [`HARD_LIMIT_BYTES`].
-fn is_too_large(error: &axum::Error) -> bool {
+pub fn is_too_large(error: &axum::Error) -> bool {
     use std::error::Error as _;
     matches!(
         error
@@ -160,7 +160,7 @@ fn is_too_large(error: &axum::Error) -> bool {
     )
 }
 
-fn too_large_close() -> Message {
+pub fn too_large_close() -> Message {
     Message::Close(Some(CloseFrame {
         code: close_code::SIZE,
         reason: format!("Message too large: the limit is {MAX_MESSAGE_BYTES} bytes.").into(),

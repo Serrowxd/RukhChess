@@ -26,6 +26,8 @@ use tokio::task::JoinHandle;
 
 use crate::boards::{FolderUse, Saver};
 use crate::cli::Command;
+use crate::coach::analysis::Analysis;
+use crate::coach::engine::EngineHost;
 use crate::coach::{Coach, Holding};
 use crate::http::AppState;
 use crate::hub::Hub;
@@ -41,6 +43,7 @@ pub struct Running {
     saver: Option<JoinHandle<()>>,
     lock: Option<safe::Lock>,
     coach: Arc<Coach>,
+    pub engine: Arc<EngineHost>,
 }
 
 impl Running {
@@ -110,9 +113,15 @@ pub async fn start(
     };
 
     let coach = Arc::new(Coach::new(holding, hub.clone()));
+    let engine = EngineHost::start(coach.clone(), stopped.clone());
+
+    let analysis = Analysis::new(coach.clone(), engine.clone());
+    analysis.start(stopped.clone());
 
     let state = Arc::new(AppState {
         coach: coach.clone(),
+        engine: engine.clone(),
+        analysis,
         hub: hub.clone(),
         port,
         web_dir,
@@ -146,6 +155,7 @@ pub async fn start(
         saver,
         lock,
         coach,
+        engine,
     })
 }
 
@@ -155,6 +165,10 @@ async fn run(options: cli::Options) -> ExitCode {
     let listener = match TcpListener::bind(("127.0.0.1", options.port)).await {
         Ok(listener) => listener,
         Err(e) => {
+            if let PortTaken::Reuse { link } = port_taken(options.port).await {
+                return reuse(&options, &link).await;
+            }
+
             eprintln!(
                 "rukh: could not listen on 127.0.0.1:{}: {e}. Another program (or another Rukh) may \
                  be using that port; close it or start with --port <another number>.",
@@ -164,11 +178,7 @@ async fn run(options: cli::Options) -> ExitCode {
         }
     };
 
-    let data_dir = options
-        .data_dir
-        .clone()
-        .or_else(|| open::default_data_dir(&open::RealSystem, open::Os::current()))
-        .map(|dir| std::path::absolute(&dir).unwrap_or(dir));
+    let data_dir = data_dir_for(&options);
 
     let running = match start(listener, web_dir.clone(), data_dir.clone()).await {
         Ok(running) => running,
@@ -194,27 +204,7 @@ async fn run(options: cli::Options) -> ExitCode {
         println!("{}", ascii(&notice.text));
     }
 
-    let mode = options.open;
-    let target = link.clone();
-    let opened = tokio::task::spawn_blocking(move || {
-        open::open_board(
-            &open::RealSystem,
-            open::Os::current(),
-            mode,
-            &target,
-            data_dir.as_deref(),
-        )
-    })
-    .await;
-
-    match opened {
-        Ok(outcome) => {
-            for line in outcome.lines {
-                println!("{line}");
-            }
-        }
-        Err(e) => println!("Could not open the board ({e}); open {link} yourself."),
-    }
+    open_board(options.open, &link, data_dir).await;
 
     println!("AI clients (MCP over HTTP): {link}mcp");
     if web_dir.join("index.html").is_file() {
@@ -235,6 +225,65 @@ async fn run(options: cli::Options) -> ExitCode {
     println!("Stopping.");
     running.stop().await;
     ExitCode::SUCCESS
+}
+
+/// What a launch does when its port is already taken.
+#[derive(Debug, PartialEq)]
+enum PortTaken {
+    Reuse { link: String },
+    Refuse,
+}
+
+async fn port_taken(port: u16) -> PortTaken {
+    match safe::hello_fields(port, &["app", "link"]).await.as_deref() {
+        Some([app, link]) if app == "rukh" => PortTaken::Reuse { link: link.clone() },
+        _ => PortTaken::Refuse,
+    }
+}
+
+async fn reuse(options: &cli::Options, link: &str) -> ExitCode {
+    let link = ascii(link);
+
+    if options.open == open::OpenMode::None {
+        println!("Rukh is already running: {link}");
+        return ExitCode::SUCCESS;
+    }
+
+    println!("Rukh is already running: {link} - opening it.");
+    open_board(options.open, &link, data_dir_for(options)).await;
+
+    ExitCode::SUCCESS
+}
+
+fn data_dir_for(options: &cli::Options) -> Option<PathBuf> {
+    options
+        .data_dir
+        .clone()
+        .or_else(|| open::default_data_dir(&open::RealSystem, open::Os::current()))
+        .map(|dir| std::path::absolute(&dir).unwrap_or(dir))
+}
+
+async fn open_board(mode: open::OpenMode, link: &str, data_dir: Option<PathBuf>) {
+    let target = link.to_string();
+    let opened = tokio::task::spawn_blocking(move || {
+        open::open_board(
+            &open::RealSystem,
+            open::Os::current(),
+            mode,
+            &target,
+            data_dir.as_deref(),
+        )
+    })
+    .await;
+
+    match opened {
+        Ok(outcome) => {
+            for line in outcome.lines {
+                println!("{line}");
+            }
+        }
+        Err(e) => println!("Could not open the board ({e}); open {link} yourself."),
+    }
 }
 
 /// The console may not show other characters.

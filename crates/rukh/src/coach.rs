@@ -1,5 +1,10 @@
 //! The coach's folder, `<data dir>/coach/`: games imported from text, their batches and keys.
 
+pub mod analysis;
+mod check;
+// Depth jobs and the higher priorities wait for the bot and the drills.
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod engine;
 mod join;
 mod list;
 pub mod routes;

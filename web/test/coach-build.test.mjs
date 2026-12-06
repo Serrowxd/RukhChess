@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { buildCoach } = await import('../build.mjs');
+const { buildCoach, buildCheck } = await import('../build.mjs');
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'rukh-coach-build-'));
@@ -46,5 +46,49 @@ test('with no coach entry the build is skipped and writes nothing', async () => 
     assert.equal(existsSync(f.out), false);
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('the check build writes coach/check/index.html, app.js and app.css', async () => {
+  const f = fixture();
+  const out = join(f.dir, 'dist', 'coach', 'check');
+
+  try {
+    const built = await buildCheck({ entry: f.entry, html: f.html, out, dev: false, logLevel: 'silent' });
+    assert.equal(built, true);
+
+    assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), readFileSync(f.html, 'utf8'));
+    assert.match(readFileSync(join(out, 'app.js'), 'utf8'), /coach fixture/);
+    assert.match(readFileSync(join(out, 'app.css'), 'utf8'), /coach-fixture/);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('with no check entry the check build is skipped', async () => {
+  const f = fixture();
+
+  try {
+    assert.equal(await buildCheck({ entry: join(f.dir, 'missing.js'), html: f.html, out: f.out, logLevel: 'silent' }), false);
+    assert.equal(existsSync(f.out), false);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('the real check page bundles on its own, with its words', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rukh-check-build-'));
+  const out = join(dir, 'check');
+
+  try {
+    assert.equal(await buildCheck({ out, dev: false, logLevel: 'silent' }), true);
+
+    const js = readFileSync(join(out, 'app.js'), 'utf8');
+    assert.match(js, /Check the coach/);
+    assert.match(js, /All checked\. Thank you\./);
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<script src="app\.js"><\/script>/);
+    assert.match(readFileSync(join(out, 'app.css'), 'utf8'), /\.diagram/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

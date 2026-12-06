@@ -20,6 +20,10 @@ The modules:
 - `safe.rs` is the safe file write and the data folder's lock.
 - `coach.rs` and `coach/` are the coach folder and its routes; see `coach.md`.
 
+## When the port is taken
+
+Rukh runs until Ctrl+C, and closing the board's window does not stop it, so a second launch may find the port taken. It then asks `/api/hello` on that port, with the same 500 ms limit as the lock check. If Rukh answers, the launch prints `Rukh is already running: <link> - opening it.`, opens the board at the running Rukh's link with its own `--open` mode, and exits with success; with `--open none` it only prints the line. The running Rukh keeps its own data and board folders, so a `--data-dir` or `--web-dir` given to the second launch is not used. If something else holds the port, or nothing answers, the launch fails as before.
+
 ## Finding the built board
 
 When `--web-dir` is not given, the program looks for `web/dist` beside the program, in the current folder, and in their parent folders that are a Rukh checkout. A checkout is a folder that holds `web/build.mjs`. This lets `target/debug/rukh` find the checkout without picking up another project's `web/dist` higher up.

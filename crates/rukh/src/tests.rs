@@ -11,9 +11,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::hub::Hub;
-use crate::{start, Running};
+use crate::{port_taken, start, PortTaken, Running};
 
+mod analysis;
 mod coach;
+mod engine;
 mod saving;
 mod tabs;
 
@@ -228,6 +230,40 @@ async fn foreign_host_and_origin_get_403_on_every_route() {
             vec![("X-Rukh", "1".to_string())],
             "",
         ),
+        ("GET", "/api/coach/engine", ws(vec![]), ""),
+        (
+            "GET",
+            "/api/coach/analysis",
+            vec![("X-Rukh", "1".to_string())],
+            "",
+        ),
+        (
+            "POST",
+            "/api/coach/analysis/pause",
+            vec![("X-Rukh", "1".to_string())],
+            "",
+        ),
+        (
+            "POST",
+            "/api/coach/analysis/continue",
+            vec![("X-Rukh", "1".to_string())],
+            "",
+        ),
+        (
+            "GET",
+            "/api/coach/check",
+            vec![("X-Rukh", "1".to_string())],
+            "",
+        ),
+        (
+            "POST",
+            "/api/coach/check",
+            vec![
+                ("X-Rukh", "1".to_string()),
+                ("Content-Type", "application/json".to_string()),
+            ],
+            r#"{"id":"g0001@1","verdict":"right"}"#,
+        ),
     ];
 
     let bad_headers: Vec<Vec<(&'static str, String)>> = vec![
@@ -281,15 +317,17 @@ async fn foreign_host_and_origin_get_403_on_every_route() {
         raw(port, "GET", "/api/hello", &[localhost], "").await.0,
         200
     );
-    let (status, _, _) = raw(
-        port,
-        "GET",
-        "/api/ws",
-        &ws(vec![ours, ("Host", good_host)]),
-        "",
-    )
-    .await;
-    assert_eq!(status, 101);
+    for path in ["/api/ws", "/api/coach/engine"] {
+        let (status, _, _) = raw(
+            port,
+            "GET",
+            path,
+            &ws(vec![ours.clone(), ("Host", good_host.clone())]),
+            "",
+        )
+        .await;
+        assert_eq!(status, 101, "{path}");
+    }
 
     server.stop().await;
 }
@@ -308,6 +346,54 @@ async fn hello_names_the_app() {
     assert_eq!(hello["link"], format!("http://127.0.0.1:{}/", server.port));
 
     server.stop().await;
+}
+
+#[tokio::test]
+async fn a_port_held_by_rukh_is_reused_at_its_link() {
+    let server = serve("web").await;
+
+    assert_eq!(
+        port_taken(server.port).await,
+        PortTaken::Reuse {
+            link: format!("http://127.0.0.1:{}/", server.port)
+        }
+    );
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_port_held_by_a_silent_program_is_refused() {
+    let silent = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let port = silent.local_addr().expect("address").port();
+
+    assert_eq!(port_taken(port).await, PortTaken::Refuse);
+
+    drop(silent);
+}
+
+#[tokio::test]
+async fn a_port_held_by_another_http_program_is_refused() {
+    let other = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let port = other.local_addr().expect("address").port();
+
+    let answering = tokio::spawn(async move {
+        let (mut stream, _) = other.accept().await.expect("accept");
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request).await;
+
+        let body = r#"{"app":"other","link":"http://127.0.0.1:1/"}"#;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(answer.as_bytes()).await;
+    });
+
+    assert_eq!(port_taken(port).await, PortTaken::Refuse);
+
+    answering.abort();
 }
 
 // ------------------------------------------------------------------ static files

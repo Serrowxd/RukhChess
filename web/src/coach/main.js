@@ -3,10 +3,12 @@ import { el } from './dom.js';
 import { words } from './words.js';
 import { createApi } from './api.js';
 import { followBoardTheme } from './theme.js';
-import { importLine, refusalLine, fileRefusal, ROWS_PER_PAGE } from './model.js';
+import { importLine, refusalLine, fileRefusal, stripView, ROWS_PER_PAGE } from './model.js';
 import { renderToday } from './today.js';
 import { renderProgress } from './progress.js';
 import { renderGames } from './games.js';
+import { renderStrip } from './strip.js';
+import { createEngineHost } from '../engine/engineHost.js';
 
 const TABS = ['today', 'progress', 'games'];
 
@@ -21,6 +23,8 @@ const state = {
 };
 
 const sections = {};
+const strip = el('div', 'strip');
+strip.hidden = true;
 const tabButtons = {};
 
 
@@ -64,7 +68,20 @@ function refused(error) {
   return text ? { kind: 'refused', text } : null;
 }
 
+async function loadStrip() {
+  renderStrip(strip, stripView(await api.analysis()), onStrip);
+}
+
+async function onStrip(action) {
+  if (action === 'pause') await api.pause();
+  if (action === 'continue') await api.resume();
+
+  await loadStrip();
+}
+
 async function load() {
+  loadStrip();
+
   const res = await api.games();
 
   if (res.ok) {
@@ -197,9 +214,13 @@ function start() {
   sections.games = el('section', 'games');
   main.append(sections.today, sections.progress, sections.games);
 
-  document.body.append(topbar(), main);
+  document.body.append(topbar(), strip, main);
 
   readHash();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') loadStrip();
+  });
 
   window.addEventListener('hashchange', () => {
     readHash();
@@ -216,6 +237,8 @@ function start() {
 
   render();
   load();
+
+  createEngineHost({ kind: 'coach' });
 }
 
 start();

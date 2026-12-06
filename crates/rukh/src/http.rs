@@ -1,4 +1,4 @@
-//! The HTTP side: board files, `/api/hello`, the view socket, the coach routes and MCP, behind one Host/Origin guard.
+//! The HTTP side: board files, `/api/hello`, the view socket, the coach routes, the engine socket and MCP, behind one Host/Origin guard.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
@@ -13,6 +13,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio::sync::watch;
 
+use crate::coach::analysis::Analysis;
+use crate::coach::engine::EngineHost;
 use crate::coach::{routes as coach, Coach};
 use crate::hub::Hub;
 
@@ -28,6 +30,8 @@ pub struct AppState {
     /// True while the program is shutting down.
     pub shutdown: watch::Receiver<bool>,
     pub coach: Arc<Coach>,
+    pub engine: Arc<EngineHost>,
+    pub analysis: Arc<Analysis>,
 }
 
 impl AppState {
@@ -44,6 +48,14 @@ pub fn router(state: Arc<AppState>, mcp: crate::mcp::Service) -> Router {
         .route("/api/coach/import/undo", post(coach::undo))
         .route("/api/coach/names", post(coach::names))
         .route("/api/coach/games", get(coach::games))
+        .route("/api/coach/analysis", get(coach::analysis))
+        .route("/api/coach/analysis/pause", post(coach::pause))
+        .route("/api/coach/analysis/continue", post(coach::resume))
+        .route(
+            "/api/coach/check",
+            get(coach::check_moments).post(coach::check_verdict),
+        )
+        .route("/api/coach/engine", get(crate::coach::engine::upgrade))
         .nest_service("/mcp", mcp)
         .fallback(static_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))

@@ -15,6 +15,10 @@ const singleOut = join(root, '..', 'chessboard.html');
 const COACH_ENTRY = join(root, 'src', 'coach', 'main.js');
 const COACH_HTML = join(root, 'coach', 'index.html');
 
+const CHECK_ENTRY = join(root, 'src', 'coach', 'check', 'main.js');
+const CHECK_HTML = join(root, 'coach', 'check', 'index.html');
+const CHECK_OUT = join(dist, 'coach', 'check');
+
 const GLUE = 'stockfish-19-lite-single.js';
 const WASM = 'stockfish-19-lite-single.wasm';
 
@@ -72,6 +76,10 @@ export async function buildCoach({ entry = COACH_ENTRY, html = COACH_HTML, out =
 
   copyCoachHtml({ html, out });
   return true;
+}
+
+export function buildCheck({ entry = CHECK_ENTRY, html = CHECK_HTML, out = CHECK_OUT, dev: isDev = dev, logLevel = 'info' } = {}) {
+  return buildCoach({ entry, html, out, dev: isDev, logLevel });
 }
 
 function copyVendor() {
@@ -162,25 +170,26 @@ async function once() {
   if (!args.has('--no-single')) writeSingleFile();
 
   await buildCoach();
+  await buildCheck();
 
   console.log('build ok');
 }
 
-async function watchCoach() {
-  if (!existsSync(COACH_ENTRY)) {
-    console.log(`coach: no ${COACH_ENTRY}, skipped`);
+async function watchCoach({ entry = COACH_ENTRY, html = COACH_HTML, out = join(dist, 'coach') } = {}) {
+  if (!existsSync(entry)) {
+    console.log(`coach: no ${entry}, skipped`);
     return;
   }
 
   const ctx = await context({
-    ...coachOptions(),
+    ...coachOptions({ entry, out }),
     plugins: [{
       name: 'coach-post', setup(b) {
         b.onEnd(r => {
           if (r.errors.length) return;
 
           try {
-            copyCoachHtml();
+            copyCoachHtml({ html, out });
           } catch (e) {
             console.error(String(e));
           }
@@ -216,6 +225,7 @@ async function watch() {
 
   await ctx.watch();
   await watchCoach();
+  await watchCoach({ entry: CHECK_ENTRY, html: CHECK_HTML, out: CHECK_OUT });
   console.log('watching...');
 }
 

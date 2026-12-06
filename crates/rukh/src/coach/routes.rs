@@ -1,4 +1,5 @@
-//! `/api/coach/*`: import game text, undo an import, store the player's own names, list the games.
+//! `/api/coach/*`: import game text, undo an import, store the player's own names, list the games,
+//! the analysis queue and her check.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -14,6 +15,8 @@ use rukh_core::pgn::is_utf16;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::analysis::Status;
+use super::check;
 use super::join::read_text;
 use super::store::{Failure, GamesAnswer};
 use super::{Coach, STOPPING};
@@ -249,6 +252,11 @@ fn failed(failure: Failure, coach: &Coach) -> Response {
             "unknown_batch",
             "There is no import with that name.",
         ),
+        Failure::UnknownMoment => refuse(
+            StatusCode::NOT_FOUND,
+            "unknown_moment",
+            "That moment is not in the check.",
+        ),
         Failure::Closed => {
             let refusal = coach.refusal();
             let (code, text) = refusal
@@ -319,6 +327,8 @@ pub async fn import_text(
     })
     .await;
 
+    state.analysis.changed();
+
     match imported {
         Ok(imported) => match &imported.failed {
             None => answer(StatusCode::OK, json!(imported)),
@@ -365,6 +375,7 @@ pub async fn undo(State(state): State<Arc<AppState>>, headers: HeaderMap, body: 
         })
     })
     .await;
+    state.analysis.changed();
 
     match done {
         Ok(done) => answer(StatusCode::OK, json!(done)),
@@ -402,6 +413,7 @@ pub async fn names(State(state): State<Arc<AppState>>, headers: HeaderMap, body:
         coach.with_store(|store, now| store.change_names(&add, &remove, now))
     })
     .await;
+    state.analysis.changed();
 
     match done {
         Ok(done) => answer(StatusCode::OK, json!(done)),
@@ -423,6 +435,156 @@ pub async fn games(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
 
     match listed {
         Ok(listed) => answer(StatusCode::OK, json!(listed)),
+        Err(refused) => *refused,
+    }
+}
+
+fn header_and_coach(state: &AppState, headers: &HeaderMap) -> Result<(), Refused> {
+    rukh_header(headers).and_then(|()| coach_open(state))
+}
+
+pub async fn analysis(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = header_and_coach(&state, &headers) {
+        return *refused;
+    }
+
+    let known_tier = state.analysis.known_tier();
+    let known = state.analysis.status();
+
+    // With no coach folder there is nothing to analyse and nothing is made.
+    let looked = off_thread(&state, move |coach| {
+        let stored = coach.with_folder(|store, _| Ok(store.analysis_paused()))?;
+        let status = match known {
+            Some(status) => Some(status),
+            None => coach.with_folder(|store, _| {
+                let tier = known_tier.unwrap_or_else(|| store.tier());
+                Ok(Status::of(&store.rows(tier)?))
+            })?,
+        };
+        Ok((stored, status))
+    })
+    .await;
+
+    let (stored, status) = match looked {
+        Ok(looked) => looked,
+        Err(refused) => return *refused,
+    };
+
+    if let (None, Some(status)) = (known, status) {
+        state.analysis.set_status(status);
+    }
+
+    let paused = state.analysis.paused().or(stored).unwrap_or(false);
+    let status = status.unwrap_or(Status { done: 0, total: 0 });
+    let running = state.analysis.has_page() && !paused && status.waiting();
+
+    answer(
+        StatusCode::OK,
+        json!({"done": status.done, "total": status.total, "paused": paused, "running": running}),
+    )
+}
+
+async fn set_paused(state: &AppState, headers: &HeaderMap, paused: bool) -> Response {
+    if let Err(refused) = header_and_coach(state, headers) {
+        return *refused;
+    }
+
+    let stored = off_thread(state, move |coach| {
+        coach.with_store(|store, _| store.set_analysis_paused(paused))
+    })
+    .await;
+
+    match stored {
+        Ok(()) => {
+            state.analysis.set_paused(paused);
+            answer(StatusCode::OK, json!({"paused": paused}))
+        }
+        Err(refused) => *refused,
+    }
+}
+
+pub async fn pause(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    set_paused(&state, &headers, true).await
+}
+
+pub async fn resume(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    set_paused(&state, &headers, false).await
+}
+
+pub async fn check_moments(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = header_and_coach(&state, &headers) {
+        return *refused;
+    }
+
+    // The sample is chosen once, when it is first asked for and can be chosen, then kept.
+    let answered = off_thread(&state, |coach| {
+        let answered = coach.with_folder(|store, now| {
+            let sample = match store.check_sample() {
+                Some(sample) => sample,
+                None => match check::choose(store)? {
+                    Some(sample) if !sample.is_empty() => {
+                        store.keep_check_sample(&sample, now)?;
+                        sample
+                    }
+                    _ => Vec::new(),
+                },
+            };
+
+            Ok(check::answer(&sample, &store.verdicts()?))
+        })?;
+
+        Ok(answered.unwrap_or_else(|| check::answer(&[], &[])))
+    })
+    .await;
+
+    match answered {
+        Ok(answered) => answer(StatusCode::OK, answered),
+        Err(refused) => *refused,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerdictBody {
+    id: String,
+    verdict: String,
+}
+
+pub async fn check_verdict(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let example = "{\"id\": \"g0012@37\", \"verdict\": \"right\"}";
+    let asked: VerdictBody = match json_body(&state, &headers, body, example).await {
+        Ok(asked) => asked,
+        Err(refused) => return *refused,
+    };
+
+    if !check::VERDICTS.contains(&asked.verdict.as_str()) {
+        return bad_input("The verdict is right, wrong or unsure.");
+    }
+
+    let done = off_thread(&state, move |coach| {
+        coach.with_made_store(Failure::UnknownMoment, |store, now| {
+            let sample = store.check_sample().ok_or(Failure::UnknownMoment)?;
+            if !sample
+                .iter()
+                .any(|m| m["id"].as_str() == Some(asked.id.as_str()))
+            {
+                return Err(Failure::UnknownMoment);
+            }
+
+            store.add_verdict(&asked.id, &asked.verdict, now)?;
+
+            let answered = check::answer(&sample, &store.verdicts()?);
+            Ok(json!({"done": answered["done"], "total": answered["total"]}))
+        })
+    })
+    .await;
+
+    match done {
+        Ok(done) => answer(StatusCode::OK, done),
         Err(refused) => *refused,
     }
 }

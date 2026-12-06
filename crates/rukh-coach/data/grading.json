@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "window": 50,
+  "minimum": 10,
+  "bands": { "great": 8, "good": 2, "okay": -6 },
+  "fallback": { "great": 85, "good": 75, "okay": 60 }
+}

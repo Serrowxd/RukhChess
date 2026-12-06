@@ -15,8 +15,9 @@ use rukh_coach::names::{clean_name, same_name};
 use rukh_coach::profile::{add_names, default_profile, my_names, profile_text, read_profile};
 use rukh_coach::skip::{skip_of, Skip, Skipped};
 use rukh_coach::speed::{speed_of, Speed};
-use rukh_coach::state::State;
+use rukh_coach::state::{EngineSpeed, State};
 use rukh_coach::text::{TextGame, TextMove, TextTags, Variant};
+use rukh_coach::tier::tier_for;
 use rukh_coach::time::utc_text;
 use rukh_coach::version::Loaded;
 use serde_json::{json, Value};
@@ -974,6 +975,58 @@ fn counters_above_the_highest_id_do_not_read() {
         .expect("the highest id reads");
     assert_eq!(last.take_game(), Some(999_999_999_999));
     assert_eq!(last.take_game(), None);
+}
+
+#[test]
+fn the_tier_is_the_largest_that_reanalyses_a_game_in_a_minute() {
+    let table = [
+        (0, 100_000),
+        (100_000, 100_000),
+        (336_666, 100_000),
+        (336_667, 200_000),
+        (610_000, 200_000),
+        (673_333, 200_000),
+        (673_334, 400_000),
+        (1_200_000, 400_000),
+        (u64::MAX, 400_000),
+    ];
+
+    for (nps, tier) in table {
+        assert_eq!(tier_for(nps), tier, "{nps}");
+    }
+}
+
+#[test]
+fn the_engine_speed_is_kept_beside_unknown_fields_and_a_bad_one_is_passed_over() {
+    let mut state =
+        State::from_text("{\"v\":1,\"next_game\":3,\"next_batch\":1,\"tz_offset_min\":-300}")
+            .expect("state");
+    assert_eq!(state.engine_speed(), None);
+
+    let speed = EngineSpeed {
+        nps: 610_000,
+        tier: 200_000,
+    };
+    state.set_engine_speed(speed);
+
+    let text = state.to_text();
+    assert!(text.contains("\"tz_offset_min\":-300"), "{text}");
+    assert!(text.contains("\"engine_nps\":610000"), "{text}");
+    assert!(text.contains("\"tier\":200000"), "{text}");
+    assert_eq!(
+        State::from_text(&text).and_then(|s| s.engine_speed()),
+        Some(speed)
+    );
+
+    for bad in [
+        "{\"v\":1,\"next_game\":1,\"next_batch\":1,\"engine_nps\":610000,\"tier\":300000}",
+        "{\"v\":1,\"next_game\":1,\"next_batch\":1,\"engine_nps\":0,\"tier\":200000}",
+        "{\"v\":1,\"next_game\":1,\"next_batch\":1,\"engine_nps\":\"fast\",\"tier\":200000}",
+        "{\"v\":1,\"next_game\":1,\"next_batch\":1,\"tier\":200000}",
+    ] {
+        let state = State::from_text(bad).expect("the counters still read");
+        assert_eq!(state.engine_speed(), None, "{bad}");
+    }
 }
 
 // ------------------------------------------------------------------ speed

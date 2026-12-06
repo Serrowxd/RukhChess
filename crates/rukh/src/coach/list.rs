@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 
+use rukh_coach::analysis::grade::grade;
 use rukh_coach::batch::{game_number, PlayerCount, Players};
 use rukh_coach::game::TimeControl;
 use rukh_coach::speed::{speed_of, Speed};
@@ -55,6 +56,12 @@ pub struct Row {
     pub reason: Value,
     pub plies: Value,
     pub batch: Option<String>,
+    pub accuracy: Option<f64>,
+    pub grade: Option<String>,
+    pub main: Value,
+    /// A complete analysis file that is not stale.
+    #[serde(skip)]
+    pub analysed: bool,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -106,7 +113,28 @@ pub fn row(id: &str, bytes: &[u8]) -> Option<Row> {
         reason: stored.reason,
         plies: stored.plies,
         batch,
+        accuracy: None,
+        grade: None,
+        main: Value::Null,
+        analysed: false,
     })
+}
+
+/// Each analysed game graded against the analysed games played before it.
+pub fn regrade(rows: &mut [Row]) {
+    let accuracies: Vec<Option<f64>> = rows
+        .iter()
+        .map(|row| if row.analysed { row.accuracy } else { None })
+        .collect();
+
+    for (at, row) in rows.iter_mut().enumerate() {
+        let Some(accuracy) = accuracies[at] else {
+            continue;
+        };
+
+        let before: Vec<f64> = accuracies[at + 1..].iter().flatten().copied().collect();
+        row.grade = grade(accuracy, &before).map(|g| g.as_str().to_string());
+    }
 }
 
 /// Newest first by the start time or the date, then the higher id; undated games last.
@@ -128,4 +156,29 @@ pub fn choose(rows: &[Row]) -> Vec<PlayerCount> {
     }
 
     players.choices()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn analysed(id: &str, accuracy: f64) -> Row {
+        let mut row = row(id, b"{}").expect("a row");
+        row.analysed = true;
+        row.accuracy = Some(accuracy);
+        row
+    }
+
+    #[test]
+    fn each_game_is_graded_against_the_games_played_before_it() {
+        let mut rows: Vec<Row> = (0..12)
+            .map(|n| analysed(&format!("g{:04}", 12 - n), if n == 0 { 86.0 } else { 99.0 }))
+            .collect();
+
+        regrade(&mut rows);
+
+        assert_eq!(rows[0].grade.as_deref(), Some("tough"));
+        assert_eq!(rows[11].grade.as_deref(), Some("great"));
+        assert_eq!(rows[1].grade.as_deref(), Some("okay"));
+    }
 }

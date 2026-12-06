@@ -105,7 +105,24 @@ export function gameRow(game) {
     row.result = { known: false, text: words.games.score(game.result || '') };
   }
 
+  row.accuracy = Number.isFinite(game.accuracy) ? words.games.accuracy(game.accuracy) : '';
+  row.grade = words.grades[game.grade] ? { key: game.grade, text: words.grades[game.grade] } : null;
+
   return row;
+}
+
+
+export function stripView(answer) {
+  if (!answer || !answer.ok) return null;
+
+  const { done, total, paused, running } = answer.body;
+  if (!Number.isFinite(done) || !Number.isFinite(total)) return null;
+  if (done >= total) return null;
+
+  if (paused) return { text: words.strip.paused(done, total), button: words.strip.continue, action: 'continue' };
+  if (!running) return null;
+
+  return { text: words.strip.running(done, total), button: words.strip.pause, action: 'pause' };
 }
 
 export function gameRows(games, shown = ROWS_PER_PAGE) {
