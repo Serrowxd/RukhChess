@@ -1,4 +1,4 @@
-//! `/api/coach/*`: import game text, undo an import, store the player's own names.
+//! `/api/coach/*`: import game text, undo an import, store the player's own names, list the games.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::join::read_text;
-use super::store::Failure;
+use super::store::{Failure, GamesAnswer};
 use super::{Coach, STOPPING};
 use crate::http::AppState;
 
@@ -98,6 +98,30 @@ fn media_type(headers: &HeaderMap) -> Option<String> {
     Some(main)
 }
 
+fn rukh_header(headers: &HeaderMap) -> Result<(), Refused> {
+    if only_one(headers, "x-rukh") != Some("1") {
+        return Err(Box::new(refuse(
+            StatusCode::FORBIDDEN,
+            "no_rukh_header",
+            "Coach requests need the header X-Rukh: 1.",
+        )));
+    }
+
+    Ok(())
+}
+
+fn coach_open(state: &AppState) -> Result<(), Refused> {
+    if let Some(refusal) = state.coach.refusal() {
+        return Err(Box::new(refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            refusal.code,
+            &refusal.text,
+        )));
+    }
+
+    Ok(())
+}
+
 /// The header, the content type, the declared length and the coach, all before the body is read.
 fn check(
     state: &AppState,
@@ -106,13 +130,7 @@ fn check(
     limit: usize,
     too_big_text: &str,
 ) -> Result<(), Refused> {
-    if only_one(headers, "x-rukh") != Some("1") {
-        return Err(Box::new(refuse(
-            StatusCode::FORBIDDEN,
-            "no_rukh_header",
-            "Coach requests need the header X-Rukh: 1.",
-        )));
-    }
+    rukh_header(headers)?;
 
     let typed = media_type(headers).is_some_and(|t| types.contains(&t.as_str()));
     if !typed {
@@ -127,15 +145,7 @@ fn check(
         return Err(too_big(too_big_text));
     }
 
-    if let Some(refusal) = state.coach.refusal() {
-        return Err(Box::new(refuse(
-            StatusCode::SERVICE_UNAVAILABLE,
-            refusal.code,
-            &refusal.text,
-        )));
-    }
-
-    Ok(())
+    coach_open(state)
 }
 
 fn declared_length(headers: &HeaderMap) -> Option<u64> {
@@ -395,6 +405,24 @@ pub async fn names(State(state): State<Arc<AppState>>, headers: HeaderMap, body:
 
     match done {
         Ok(done) => answer(StatusCode::OK, json!(done)),
+        Err(refused) => *refused,
+    }
+}
+
+pub async fn games(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if let Err(refused) = rukh_header(&headers).and_then(|()| coach_open(&state)) {
+        return *refused;
+    }
+
+    // With no coach folder the answer is empty and nothing is made.
+    let listed = off_thread(&state, |coach| {
+        let listed = coach.with_folder(|store, now| store.list_games(now))?;
+        Ok(listed.unwrap_or_else(GamesAnswer::empty))
+    })
+    .await;
+
+    match listed {
+        Ok(listed) => answer(StatusCode::OK, json!(listed)),
         Err(refused) => *refused,
     }
 }

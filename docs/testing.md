@@ -32,6 +32,10 @@ The engine tests in `uci.test.mjs` start the real Stockfish build from `web/vend
 | `ghost-mode.test.mjs` | Opening, closing and stepping ghost lines with the real store and engine module (`core/ghostMode.js`). |
 | `ghost-pieces.test.mjs` | Ghosts and faded pieces across view, set and theme changes (`three/ghostPieces.js`). |
 | `ghost-strip.test.mjs` | The ghost strip and its keys (`ui/ghostStrip.js`). |
+| `coach-model.test.mjs` | The Coach page's figures from the games route: rows, this week, rating lines, the Progress sentence, import lines (`coach/model.js`). |
+| `coach-page.test.mjs` | The Coach page's tabs on a stand-in DOM; every text goes in as text (`coach/`). |
+| `coach-link.test.mjs` | The board's Coach link, shown only when the program serves the page (`ui/topbar.js`). |
+| `coach-build.test.mjs` | The second page in the build output (`build.mjs`). |
 | `core-store.test.mjs` | Store actions, events, settings, autosave, self-play and the clock (`core/store.js`). |
 | `gpu-name.test.mjs` | The adapter name in Settings > About (`three/gpuName.js`). |
 | `interact.test.mjs` | The pointer state machine (`three/interact.js`). |

@@ -1,6 +1,7 @@
 //! The coach's folder, `<data dir>/coach/`: games imported from text, their batches and keys.
 
 mod join;
+mod list;
 pub mod routes;
 pub mod store;
 
@@ -135,11 +136,19 @@ impl Coach {
         absent: Failure,
         f: impl FnOnce(&mut Store, u64) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
+        self.with_folder(f)?.ok_or(absent)
+    }
+
+    /// Like [`Coach::with_store`], but `None` when there is no coach folder, and nothing is made.
+    pub fn with_folder<T>(
+        &self,
+        f: impl FnOnce(&mut Store, u64) -> Result<T, Failure>,
+    ) -> Result<Option<T>, Failure> {
         if self.off.is_none() && !self.data_dir.join("coach").is_dir() {
-            return Err(absent);
+            return Ok(None);
         }
 
-        self.with_store(f)
+        self.with_store(f).map(Some)
     }
 
     /// Waits for the call in progress, then refuses every later one. Blocks.

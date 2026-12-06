@@ -596,6 +596,11 @@ button:disabled {
   height: 14px;
 }
 
+.tb-coach {
+  margin-right: 8px;
+  text-decoration: none;
+}
+
 @keyframes pulse {
   0%, 100% {
     opacity: 1;
@@ -619,6 +624,10 @@ button:disabled {
   .tb-btn {
     padding: 3px 7px;
     font-size: 12px;
+  }
+
+  .tb-coach {
+    margin-right: 2px;
   }
 }
 

@@ -390,6 +390,7 @@ connectRemoteSync({ store, actions, mcp }).then(remote => {
 
   remote.beforeSwitch(() => ui.leaveBoard());
   ui.ghostStrip.setRemote(remote);
+  ui.topbar.showCoach(true);
 
   try {
     mountRemotePlay({ remote, ui });

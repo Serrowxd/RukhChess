@@ -155,7 +155,7 @@ pub fn sort<G: Borrow<TextGame>>(
     sorted.summary.skipped = skipped;
 
     let mut seen = BTreeSet::new();
-    let mut players: BTreeMap<String, (String, u32)> = BTreeMap::new();
+    let mut players = Players::default();
 
     // Games given by value are dropped one by one, so a text never sits in memory twice.
     for game in games {
@@ -169,7 +169,7 @@ pub fn sort<G: Borrow<TextGame>>(
 
         if record.you.is_none() {
             sorted.summary.side_unknown += 1;
-            count_players(&record, &mut players);
+            players.count(record.white.name.as_deref(), record.black.name.as_deref());
         }
 
         let here = keys.holder(&record.move_key).is_some() || seen.contains(&record.move_key);
@@ -190,35 +190,45 @@ pub fn sort<G: Borrow<TextGame>>(
     }
 
     sorted.summary.skipped_total = sorted.summary.skipped.total();
-    sorted.summary.choose = choices(players);
+    sorted.summary.choose = players.choices();
     sorted
 }
 
-fn count_players(record: &GameRecord, players: &mut BTreeMap<String, (String, u32)>) {
-    let mut in_game = BTreeSet::new();
-
-    for name in [&record.white.name, &record.black.name]
-        .into_iter()
-        .flatten()
-    {
-        let key = folded(name);
-        if !in_game.insert(key.clone()) {
-            continue;
-        }
-
-        players.entry(key).or_insert_with(|| (name.clone(), 0)).1 += 1;
-    }
+/// The players of games whose side is not known, counted once per game without case.
+#[derive(Debug, Clone, Default)]
+pub struct Players {
+    counted: BTreeMap<String, (String, u32)>,
 }
 
-fn choices(players: BTreeMap<String, (String, u32)>) -> Vec<PlayerCount> {
-    let mut list: Vec<PlayerCount> = players
-        .into_values()
-        .map(|(name, games)| PlayerCount { name, games })
-        .collect();
+impl Players {
+    pub fn count(&mut self, white: Option<&str>, black: Option<&str>) {
+        let mut in_game = BTreeSet::new();
 
-    list.sort_by(|a, b| b.games.cmp(&a.games).then_with(|| a.name.cmp(&b.name)));
-    list.truncate(MAX_CHOICES);
-    list
+        for name in [white, black].into_iter().flatten() {
+            let key = folded(name);
+            if !in_game.insert(key.clone()) {
+                continue;
+            }
+
+            self.counted
+                .entry(key)
+                .or_insert_with(|| (name.to_string(), 0))
+                .1 += 1;
+        }
+    }
+
+    /// At most [`MAX_CHOICES`], most games first.
+    pub fn choices(self) -> Vec<PlayerCount> {
+        let mut list: Vec<PlayerCount> = self
+            .counted
+            .into_values()
+            .map(|(name, games)| PlayerCount { name, games })
+            .collect();
+
+        list.sort_by(|a, b| b.games.cmp(&a.games).then_with(|| a.name.cmp(&b.name)));
+        list.truncate(MAX_CHOICES);
+        list
+    }
 }
 
 /// Names a person sent, cleaned; empty ones left out.

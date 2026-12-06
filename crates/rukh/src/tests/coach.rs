@@ -2148,3 +2148,323 @@ async fn a_persona_that_cannot_be_looked_at_is_never_replaced() {
 
     server.stop().await;
 }
+
+// ------------------------------------------------------------------ the list of games
+
+async fn list(port: u16) -> (u16, Value) {
+    let headers = [("X-Rukh", "1".to_string())];
+    let (status, _, body) = raw(port, "GET", "/api/coach/games", &headers, "").await;
+    (status, serde_json::from_str(&body).expect("a JSON answer"))
+}
+
+fn listed_ids(answer: &Value) -> Vec<String> {
+    answer["games"]
+        .as_array()
+        .expect("a list of games")
+        .iter()
+        .map(|game| game["id"].as_str().expect("an id").to_string())
+        .collect()
+}
+
+/// A Lichess game with its `UTCDate` and `UTCTime` taken out and its `Date` set, or taken out too.
+fn dated(shape: &Shape, date: Option<&str>) -> String {
+    lichess(shape)
+        .lines()
+        .filter(|line| !line.starts_with("[UTCDate") && !line.starts_with("[UTCTime"))
+        .filter_map(|line| match (line.starts_with("[Date "), date) {
+            (false, _) => Some(line.to_string()),
+            (true, Some(date)) => Some(format!("[Date \"{date}\"]")),
+            (true, None) => None,
+        })
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_list_is_newest_first_by_start_then_date_then_id() {
+    let folder = TempFolder::new("list-order");
+    let server = serve_in(&folder.path).await;
+
+    let text = [
+        lichess(&quiet(1)),
+        dated(&quiet(2), None),
+        lichess(&quiet(500)),
+        dated(&quiet(3), Some("2026.11.02")),
+        dated(&mate(4), Some("2026.10.12")),
+        dated(&quiet(5), Some("2026.10.12")),
+        lichess(&mate(30)),
+    ]
+    .concat();
+
+    let (status, imported) = import(server.port, text.as_bytes()).await;
+    assert_eq!(status, 200, "{imported}");
+    assert_eq!(imported["added"], 7);
+
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        listed_ids(&answer),
+        vec!["g0004", "g0003", "g0007", "g0001", "g0006", "g0005", "g0002"]
+    );
+
+    let dates: Vec<Value> = answer["games"]
+        .as_array()
+        .expect("games")
+        .iter()
+        .map(|game| game["date"].clone())
+        .collect();
+    assert_eq!(
+        dates,
+        vec![
+            json!("2026-11-02"),
+            json!("2026-10-12T00:08:20Z"),
+            json!("2026-10-12T00:00:30Z"),
+            json!("2026-10-12T00:00:01Z"),
+            json!("2026-10-12"),
+            json!("2026-10-12"),
+            Value::Null,
+        ]
+    );
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_listed_game_has_every_field_and_an_unknown_side_lists_both_players() {
+    let folder = TempFolder::new("list-fields");
+    let server = serve_in(&folder.path).await;
+
+    let stranger = Shape {
+        white: "Odo Brask",
+        black: "Pell Varn",
+        ..quiet(10)
+    };
+    let text = [lichess(&mate(8)), lichess(&stranger)].concat();
+    import(server.port, text.as_bytes()).await;
+
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        answer["choose"],
+        json!([
+            {"name": "Maren Holt", "games": 1}, {"name": "Odo Brask", "games": 1},
+            {"name": "Pell Varn", "games": 1}, {"name": "quill_fox", "games": 1}
+        ])
+    );
+    assert_eq!(answer["names"], json!([]));
+    assert_eq!(
+        answer["games"][0],
+        json!({
+            "id": "g0002",
+            "date": "2026-10-12T00:00:10Z",
+            "site": "lichess",
+            "speed": "blitz",
+            "tc": {"base_s": 180, "inc_s": 2},
+            "you": null,
+            "you_rating": null,
+            "opponent": null,
+            "white": {"bot": false, "name": "Odo Brask", "rating": 1510},
+            "black": {"bot": false, "name": "Pell Varn", "rating": 1488},
+            "result": "1-0",
+            "reason": "resign",
+            "plies": 12,
+            "batch": "b0001",
+        })
+    );
+
+    post_json(
+        server.port,
+        "/api/coach/names",
+        json!({"names": ["maren HOLT"]}),
+    )
+    .await;
+
+    let (_, answer) = list(server.port).await;
+    assert_eq!(answer["names"], json!(["maren HOLT"]));
+    assert_eq!(
+        answer["choose"],
+        json!([{"name": "Odo Brask", "games": 1}, {"name": "Pell Varn", "games": 1}])
+    );
+
+    let mine = &answer["games"][1];
+    assert_eq!(mine["id"], "g0001");
+    assert_eq!(mine["you"], "white");
+    assert_eq!(mine["you_rating"], 1510);
+    assert_eq!(
+        mine["opponent"],
+        json!({"type": "person", "name": "quill_fox", "rating": 1488})
+    );
+    assert_eq!(mine["result"], "0-1");
+    assert_eq!(mine["reason"], "checkmate");
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_undone_import_is_not_listed() {
+    let folder = TempFolder::new("list-removed");
+    let server = serve_in(&folder.path).await;
+
+    import(server.port, games_text(2).as_bytes()).await;
+    import(server.port, lichess(&mate(40)).as_bytes()).await;
+    assert_eq!(listed_ids(&list(server.port).await.1).len(), 3);
+
+    let (status, undone) = undo_batch(server.port, "b0001").await;
+    assert_eq!(status, 200, "{undone}");
+
+    let (_, answer) = list(server.port).await;
+    assert_eq!(listed_ids(&answer), vec!["g0003"]);
+    assert_eq!(answer["games"][0]["batch"], "b0002");
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_name_full_of_markup_comes_back_as_the_same_text() {
+    let folder = TempFolder::new("list-markup");
+    let server = serve_in(&folder.path).await;
+
+    let name = "<b>Rook&amp;</b><i onclick=x>";
+    let marked = Shape {
+        white: name,
+        ..quiet(1)
+    };
+    import(server.port, lichess(&marked).as_bytes()).await;
+
+    let headers = [("X-Rukh", "1".to_string())];
+    let (status, head, body) = raw(server.port, "GET", "/api/coach/games", &headers, "").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(head.contains("content-type: application/json"), "{head}");
+    assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+    assert!(body.contains(name), "sent as it is: {body}");
+
+    let answer: Value = serde_json::from_str(&body).expect("a JSON answer");
+    assert_eq!(answer["games"][0]["white"]["name"], name);
+    assert_eq!(answer["choose"][0]["name"], name);
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_list_needs_its_header_once_and_writes_nothing_when_refused() {
+    let folder = TempFolder::new("list-refused");
+    let server = serve_in(&folder.path).await;
+    let port = server.port;
+
+    for headers in [
+        vec![],
+        vec![("X-Rukh", "1".to_string()), ("X-Rukh", "1".to_string())],
+        vec![("X-Rukh", "yes".to_string())],
+    ] {
+        let (status, _, text) = raw(port, "GET", "/api/coach/games", &headers, "").await;
+        assert_eq!(status, 403, "{headers:?}: {text}");
+        assert!(text.contains("no_rukh_header"), "{text}");
+    }
+
+    let foreign = [
+        ("X-Rukh", "1".to_string()),
+        ("Origin", "http://evil.example".to_string()),
+    ];
+    let (status, _, text) = raw(port, "GET", "/api/coach/games", &foreign, "").await;
+    assert_eq!(status, 403, "{text}");
+    assert!(text.contains("Rukh only answers"), "{text}");
+
+    let (status, _, _) = raw(port, "POST", "/api/coach/games", &[], "").await;
+    assert_eq!(status, 405);
+
+    for path in folder.tree() {
+        assert!(path.starts_with("boards/") || path == ".lock", "{path}");
+    }
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn with_no_coach_folder_the_list_is_empty_and_nothing_is_written() {
+    let folder = TempFolder::new("list-empty");
+    let server = serve_in(&folder.path).await;
+
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer, json!({"games": [], "choose": [], "names": []}));
+    assert!(!folder.coach().exists());
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_list_refuses_as_the_other_routes_do() {
+    let server = serve("web").await;
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer["error"]["code"], "no_data_folder");
+    assert_eq!(server.hub.write_counts(), (0, 0));
+    server.stop().await;
+
+    let folder = TempFolder::new("list-second");
+    let first = serve_in(&folder.path).await;
+    let second = serve_in(&folder.path).await;
+    let (status, answer) = list(second.port).await;
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer["error"]["code"], "second_program");
+    second.stop().await;
+    first.stop().await;
+
+    let folder = TempFolder::new("list-newer");
+    let server = serve_in(&folder.path).await;
+    import(server.port, lichess(&quiet(1)).as_bytes()).await;
+    server.stop().await;
+
+    let mut newer = folder.json("profile.json");
+    newer["v"] = json!(2);
+    folder.write("profile.json", &newer.to_string());
+    let before = coach_files(&folder);
+
+    let server = serve_in(&folder.path).await;
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["error"]["code"], "newer_version");
+    assert_eq!(coach_files(&folder), before);
+
+    let coach = server.coach.clone();
+    tokio::task::spawn_blocking(move || coach.close())
+        .await
+        .expect("close");
+    let (status, answer) = list(server.port).await;
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer["error"]["code"], "stopping");
+
+    server.stop().await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "times a release build: cargo test --release -p rukh five_thousand"
+)]
+async fn five_thousand_games_are_listed_in_under_a_second() {
+    let folder = TempFolder::new("list-many");
+    let server = serve_in(&folder.path).await;
+
+    import(server.port, lichess(&mate(1)).as_bytes()).await;
+    let mut game = folder.json("games/g0001.json");
+
+    for n in 2..=5000u64 {
+        game["id"] = json!(format!("g{n:04}"));
+        game["started"] = json!(format!("2026-10-12T{}Z", utc_time(n as usize)));
+        folder.write(&format!("games/g{n:04}.json"), &game_text(&game));
+    }
+
+    let started = Instant::now();
+    let (status, answer) = list(server.port).await;
+    let took = started.elapsed();
+    println!("5000 games listed in {:.3} s", took.as_secs_f64());
+
+    assert_eq!(status, 200);
+    let ids = listed_ids(&answer);
+    assert_eq!(ids.len(), 5000);
+    assert_eq!(ids[0], "g5000");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+
+    server.stop().await;
+}

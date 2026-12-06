@@ -14,6 +14,7 @@ use rukh_coach::keys::{move_key, site_key, Keys};
 use rukh_coach::names::{clean_name, same_name};
 use rukh_coach::profile::{add_names, default_profile, my_names, profile_text, read_profile};
 use rukh_coach::skip::{skip_of, Skip, Skipped};
+use rukh_coach::speed::{speed_of, Speed};
 use rukh_coach::state::State;
 use rukh_coach::text::{TextGame, TextMove, TextTags, Variant};
 use rukh_coach::time::utc_text;
@@ -973,4 +974,68 @@ fn counters_above_the_highest_id_do_not_read() {
         .expect("the highest id reads");
     assert_eq!(last.take_game(), Some(999_999_999_999));
     assert_eq!(last.take_game(), None);
+}
+
+// ------------------------------------------------------------------ speed
+
+#[test]
+fn the_speed_comes_from_base_plus_forty_increments() {
+    let timed = |base: u32, inc: u32| TimeControl {
+        base_s: Some(base),
+        inc_s: Some(inc),
+        daily_s: None,
+    };
+
+    let table = [
+        (timed(0, 0), Speed::Ultrabullet),
+        (timed(15, 0), Speed::Ultrabullet),
+        (timed(29, 0), Speed::Ultrabullet),
+        (timed(30, 0), Speed::Bullet),
+        (timed(0, 1), Speed::Bullet),
+        (timed(60, 0), Speed::Bullet),
+        (timed(60, 2), Speed::Bullet),
+        (timed(120, 1), Speed::Bullet),
+        (timed(179, 0), Speed::Bullet),
+        (timed(180, 0), Speed::Blitz),
+        (timed(100, 2), Speed::Blitz),
+        (timed(180, 2), Speed::Blitz),
+        (timed(300, 0), Speed::Blitz),
+        (timed(300, 4), Speed::Blitz),
+        (timed(479, 0), Speed::Blitz),
+        (timed(480, 0), Speed::Rapid),
+        (timed(300, 5), Speed::Rapid),
+        (timed(600, 0), Speed::Rapid),
+        (timed(900, 10), Speed::Rapid),
+        (timed(1499, 0), Speed::Rapid),
+        (timed(1500, 0), Speed::Classical),
+        (timed(1800, 0), Speed::Classical),
+        (timed(900, 15), Speed::Classical),
+        (timed(5400, 30), Speed::Classical),
+    ];
+
+    for (tc, speed) in table {
+        assert_eq!(speed_of(Some(&tc)), Some(speed), "{tc:?}");
+    }
+
+    let daily = TimeControl {
+        base_s: None,
+        inc_s: None,
+        daily_s: Some(86_400),
+    };
+    assert_eq!(speed_of(Some(&daily)), Some(Speed::Daily));
+    assert_eq!(speed_of(None), None);
+
+    assert_eq!(
+        speed_of(parse_time_control("180+2").as_ref()),
+        Some(Speed::Blitz)
+    );
+    assert_eq!(
+        speed_of(parse_time_control("1/259200").as_ref()),
+        Some(Speed::Daily)
+    );
+    assert_eq!(
+        serde_json::to_value(Speed::Ultrabullet).unwrap(),
+        json!("ultrabullet")
+    );
+    assert_eq!(Speed::Classical.as_str(), "classical");
 }

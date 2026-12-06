@@ -1,6 +1,6 @@
 # The coach
 
-Games pasted or dropped as text are stored in the coach folder. There is no page for them, no analysis and no AI tool.
+Games pasted or dropped as text are stored in the coach folder, listed by one route and shown on the Coach page. There is no analysis and no AI tool.
 
 Two crates share the work. `crates/rukh-coach` holds the records and the rules as functions on data. It reads no file, has no clock and does not depend on `rukh-core`. `crates/rukh` reads the text with `rukh_core::pgn`, hands each game to `rukh-coach` in a neutral form (`TextGame`), and does all the file work in `src/coach/store.rs`.
 
@@ -138,7 +138,7 @@ After an undo, importing the same text stores the games again under new ids. The
 
 ## Routes
 
-All three are POST, behind the Host and Origin guard, and need the header `X-Rukh: 1` and one `Content-Type`, each exactly once.
+The three that write are POST, behind the Host and Origin guard, and need the header `X-Rukh: 1` and one `Content-Type`, each exactly once.
 
 | Route | Content type | Body limit | Body |
 | --- | --- | --- | --- |
@@ -160,6 +160,19 @@ names   200 {"cleared_side":0,"given_side":2,"names":["maren holt"]}
 undo    200 {"already_undone":false,"batch":"b0001","moved":2}
 ```
 
+`GET /api/coach/games` lists the stored games. It is behind the same guard and needs `X-Rukh: 1` exactly once; it has no content type and no body.
+
+```
+games   200 {"choose":[],"games":[{"batch":"b0001","black":{"bot":false,"name":"quill_fox","rating":1488},"date":"2026-10-12T19:02:11Z","id":"g0003","opponent":{"name":"quill_fox","rating":1488,"type":"person"},"plies":14,"reason":"checkmate","result":"0-1","site":"lichess","speed":"blitz","tc":{"base_s":180,"inc_s":2},"white":{"bot":false,"name":"Maren Holt","rating":1510},"you":"white","you_rating":1510}],"names":["Maren Holt"]}
+```
+
+- Every game in `games/`, newest first by `started`, or the `date` field when there is no start time, then the higher id. Games with neither come last. Removed games are not listed. A file that is not a game is passed over.
+- `date` is `started`, else the `date` field, else `null`. `site` is `lichess`, `chess.com` or `null`. `batch` is the import that stored the game.
+- `speed` comes from `tc`: the estimated time is the base plus 40 times the increment. Under 30 seconds is `ultrabullet`, under 180 `bullet`, under 480 `blitz`, under 1,500 `rapid`, and anything longer `classical`. A days-per-move game is `daily`, and a game with no `tc` has `null`. The rule is `speed_of` in `rukh-coach`.
+- `you`, `you_rating`, `opponent`, `white`, `black`, `tc`, `result`, `reason` and `plies` are as the game file has them.
+- `choose` is the list an import answers with, taken over every stored game whose side is unknown. `names` is `my_names`.
+- With no coach folder the answer is `{"games":[],"choose":[],"names":[]}` and nothing is made. Opening the folder works as for the other routes, so the first answer may carry `notices` and may write a missing default.
+
 Any of them may carry `notices`. Refusals are `{"error":{"code":...,"message":...}}`, the shape the socket uses:
 
 | Status | Code | When |
@@ -170,7 +183,7 @@ Any of them may carry `notices`. Refusals are `{"error":{"code":...,"message":..
 | 413 | `too_many_games` | the text would keep more than 50,000 games |
 | 400 | `broken_body` | the body did not arrive whole |
 | 422 | `utf16_text` | the text is UTF-16 |
-| 503 | `no_data_folder`, `second_program`, `folder_failed`, `stopping` | the coach writes nothing in this program |
+| 503 | `no_data_folder`, `second_program`, `folder_failed`, `stopping` | the coach reads and writes nothing in this program |
 | 409 | `newer_version` | a file in the folder was written by a newer Rukh |
 | 422 | `no_games` | the text holds no game; nothing is written |
 | 404 | `unknown_batch` | no such batch |
@@ -179,3 +192,9 @@ Any of them may carry `notices`. Refusals are `{"error":{"code":...,"message":..
 | 500 | `stopped` | the work stopped with an error; what was written before it is kept |
 
 A refusal by the Host and Origin guard is the guard's own plain-text 403.
+
+## The page
+
+The Coach page is served at `/coach/`, from `web/coach/index.html` and `web/src/coach/`. The board shows its Coach link only when the program serves it. The page has three tabs: Today, Progress and Games. Talk comes with the AI tools.
+
+Every word the page shows is in `web/src/coach/words.js`, grouped by tab. A fork that wants its coach to speak differently changes that file and nothing else.

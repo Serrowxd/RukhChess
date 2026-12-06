@@ -2,7 +2,7 @@ import { el, icon, openMenu, closeMenu, segmented } from './layout.js';
 
 const LONG_PRESS_MS = 550;
 
-/** Mounts the topbar and status chip into `stage`. Returns { el, chip, update, dispose }. */
+/** Mounts the topbar and status chip into `stage`. Returns { el, chip, update, showCoach, dispose }. */
 export function createTopbar({ store, actions, view, dialogs, stage, ghost = null }) {
   const host = stage || document.getElementById('stage');
 
@@ -113,10 +113,13 @@ export function createTopbar({ store, actions, view, dialogs, stage, ghost = nul
   const btnGhost = ghost ? tb('Ghost', () => ghost.toggle(), 'Ghost lines (G)') : null;
   if (btnGhost) btnGhost.classList.add('tb-ghost');
 
+  const linkCoach = el('a', { class: 'tb-btn tb-coach', href: '/coach/', hidden: true, text: 'Coach' });
+
   const btnCollapse = el('button', { type: 'button', class: 'tb-btn', title: 'Collapse / expand the panel', onclick: () => actions.toggleCollapsed() }, icon('right'));
 
   const bar = el('div', { class: 'topbar', role: 'toolbar', 'aria-label': 'Board controls' },
     el('h1', { text: 'Rukh' }),
+    linkCoach,
     btnNew, btn960, btnFlip,
     el('span', { class: 'sep' }),
     viewSeg, btnView,
@@ -209,8 +212,12 @@ export function createTopbar({ store, actions, view, dialogs, stage, ghost = nul
     }
   }
 
+  function showCoach(on) {
+    linkCoach.hidden = !on;
+  }
+
   return {
-    el: bar, chip, update,
+    el: bar, chip, update, showCoach,
     dispose() {
       closeMenu();
       clearTimeout(pressTimer);

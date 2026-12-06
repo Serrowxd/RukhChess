@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use rukh_coach::batch::{
     batch_id, batch_number, game_file_number, game_id, game_number, sort, BatchRecord, Part,
-    Summary, Undone, BATCH_VERSION, RAW_PART,
+    PlayerCount, Summary, Undone, BATCH_VERSION, RAW_PART,
 };
 use rukh_coach::defaults::{PERSONA, SOUL};
 use rukh_coach::game::{clear_side, game_text, give_side};
@@ -26,11 +26,15 @@ use rukh_coach::version::Loaded;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::list::{choose, newest_first, row, Row};
 use crate::hub::Hub;
 use crate::safe::{self, NewFailure};
 
 /// Tries at a free name before a write-once file gives up.
 const MAX_NAME_TRIES: usize = 1000;
+
+/// Threads that read game files at once for the list.
+const MAX_READERS: usize = 8;
 
 /// Why a coach call stored nothing, or not everything.
 #[derive(Debug)]
@@ -81,6 +85,27 @@ pub struct NamesAnswer {
     pub cleared_side: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<Notice>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GamesAnswer {
+    pub games: Vec<Row>,
+    pub choose: Vec<PlayerCount>,
+    pub names: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<Notice>,
+}
+
+impl GamesAnswer {
+    /// The answer when there is no coach folder.
+    pub fn empty() -> GamesAnswer {
+        GamesAnswer {
+            games: Vec::new(),
+            choose: Vec::new(),
+            names: Vec::new(),
+            notices: Vec::new(),
+        }
+    }
 }
 
 pub struct Store {
@@ -749,6 +774,47 @@ impl Store {
             already_undone: false,
             notices: self.take_notices(),
         })
+    }
+
+    /// Every stored game, newest first; a file that is not a game is passed over.
+    pub fn list_games(&mut self, now_ms: u64) -> Result<GamesAnswer, Failure> {
+        let files: Vec<(u64, String)> = self.game_files()?.into_iter().collect();
+        let profile = self.profile(now_ms)?;
+
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
+        let per_worker = files.len().div_ceil(workers).max(1);
+
+        let mut games: Vec<Row> = std::thread::scope(|scope| {
+            let readers: Vec<_> = files
+                .chunks(per_worker)
+                .map(|part| scope.spawn(|| self.rows_of(part)))
+                .collect();
+
+            readers
+                .into_iter()
+                .flat_map(|reader| reader.join().unwrap_or_default())
+                .collect()
+        });
+
+        newest_first(&mut games);
+        let choose = choose(&games);
+
+        Ok(GamesAnswer {
+            games,
+            choose,
+            names: my_names(&profile),
+            notices: self.take_notices(),
+        })
+    }
+
+    fn rows_of(&self, files: &[(u64, String)]) -> Vec<Row> {
+        files
+            .iter()
+            .filter_map(|(number, name)| {
+                let bytes = self.game_bytes(name).ok()?;
+                row(&game_id(*number), &bytes)
+            })
+            .collect()
     }
 
     /// Adds and removes the player's own names, then brings every stored game's side in line.

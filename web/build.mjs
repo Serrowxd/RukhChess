@@ -1,7 +1,7 @@
 // Usage: node build.mjs [--dev] [--watch] [--no-single]
 import { build, context } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 
@@ -11,6 +11,9 @@ const dev = args.has('--dev') || args.has('--watch');
 const dist = join(root, 'dist');
 const vendor = join(root, 'vendor');
 const singleOut = join(root, '..', 'chessboard.html');
+
+const COACH_ENTRY = join(root, 'src', 'coach', 'main.js');
+const COACH_HTML = join(root, 'coach', 'index.html');
 
 const GLUE = 'stockfish-19-lite-single.js';
 const WASM = 'stockfish-19-lite-single.wasm';
@@ -26,20 +29,50 @@ const CSS_TAG = '<link rel="stylesheet" href="app.css">';
 const JS_TAG = '<script src="app.js"></script>';
 const countOf = (hay, needle) => hay.split(needle).length - 1;
 
-const opts = {
-  entryPoints: [join(root, 'src', 'main.js')],
+const shared = isDev => ({
   bundle: true,
   format: 'iife',
-  outfile: join(dist, 'app.js'),
   target: ['es2022'],
-  minify: !dev,
-  sourcemap: dev ? 'inline' : false,
+  minify: !isDev,
+  sourcemap: isDev ? 'inline' : false,
   legalComments: 'none',
   loader: { '.css': 'css', '.svg': 'text', '.glsl': 'text', '.txt': 'text', '.jpg': 'dataurl', '.hdr': 'binary' },
   logLevel: 'info',
   // An IIFE bundle has no import.meta, and DRACOLoader reads import.meta.url at module load.
-  define: { 'process.env.NODE_ENV': dev ? '"development"' : '"production"', 'import.meta.url': 'document.baseURI' },
+  define: { 'process.env.NODE_ENV': isDev ? '"development"' : '"production"', 'import.meta.url': 'document.baseURI' },
+});
+
+const opts = {
+  ...shared(dev),
+  entryPoints: [join(root, 'src', 'main.js')],
+  outfile: join(dist, 'app.js'),
 };
+
+export function coachOptions({ entry = COACH_ENTRY, out = join(dist, 'coach'), dev: isDev = dev, logLevel = 'info' } = {}) {
+  return {
+    ...shared(isDev),
+    entryPoints: [entry],
+    outfile: join(out, 'app.js'),
+    logLevel,
+  };
+}
+
+export function copyCoachHtml({ html = COACH_HTML, out = join(dist, 'coach') } = {}) {
+  mkdirSync(out, { recursive: true });
+  copyFileSync(html, join(out, 'index.html'));
+}
+
+export async function buildCoach({ entry = COACH_ENTRY, html = COACH_HTML, out = join(dist, 'coach'), dev: isDev = dev, logLevel = 'info' } = {}) {
+  if (!existsSync(entry)) {
+    if (logLevel !== 'silent') console.log(`coach: no ${entry}, skipped`);
+    return false;
+  }
+
+  await build(coachOptions({ entry, out, dev: isDev, logLevel }));
+
+  copyCoachHtml({ html, out });
+  return true;
+}
 
 function copyVendor() {
   mkdirSync(join(dist, 'vendor'), { recursive: true });
@@ -128,10 +161,38 @@ async function once() {
   writeIndex();
   if (!args.has('--no-single')) writeSingleFile();
 
+  await buildCoach();
+
   console.log('build ok');
 }
 
-if (args.has('--watch')) {
+async function watchCoach() {
+  if (!existsSync(COACH_ENTRY)) {
+    console.log(`coach: no ${COACH_ENTRY}, skipped`);
+    return;
+  }
+
+  const ctx = await context({
+    ...coachOptions(),
+    plugins: [{
+      name: 'coach-post', setup(b) {
+        b.onEnd(r => {
+          if (r.errors.length) return;
+
+          try {
+            copyCoachHtml();
+          } catch (e) {
+            console.error(String(e));
+          }
+        });
+      },
+    }],
+  });
+
+  await ctx.watch();
+}
+
+async function watch() {
   const ctx = await context({
     ...opts,
     plugins: [{
@@ -154,7 +215,13 @@ if (args.has('--watch')) {
   });
 
   await ctx.watch();
+  await watchCoach();
   console.log('watching...');
-} else {
-  await once();
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+
+if (isMain) {
+  if (args.has('--watch')) await watch();
+  else await once();
 }

@@ -222,6 +222,12 @@ async fn foreign_host_and_origin_get_403_on_every_route() {
         ("POST", "/mcp", mcp(vec![]), mcp_body),
         ("GET", "/", vec![], ""),
         ("GET", "/app.js", vec![], ""),
+        (
+            "GET",
+            "/api/coach/games",
+            vec![("X-Rukh", "1".to_string())],
+            "",
+        ),
     ];
 
     let bad_headers: Vec<Vec<(&'static str, String)>> = vec![

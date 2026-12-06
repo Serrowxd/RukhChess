@@ -13,8 +13,8 @@ export function mountRemotePlay({ remote, ui }) {
 
   const bar = ui && ui.topbar && ui.topbar.el;
   if (bar) {
-    const title = bar.querySelector('h1');
-    bar.insertBefore(chip, title ? title.nextSibling : bar.firstChild);
+    const before = bar.querySelector('.tb-coach:not([hidden])') || bar.querySelector('h1');
+    bar.insertBefore(chip, before ? before.nextSibling : bar.firstChild);
   }
 
   let choice = { you: 'white', opponent: 'nobody' };

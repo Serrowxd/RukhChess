@@ -9,6 +9,7 @@ pub mod keys;
 pub mod names;
 pub mod profile;
 pub mod skip;
+pub mod speed;
 pub mod state;
 pub mod text;
 pub mod time;

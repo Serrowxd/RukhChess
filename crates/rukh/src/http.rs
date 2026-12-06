@@ -43,6 +43,7 @@ pub fn router(state: Arc<AppState>, mcp: crate::mcp::Service) -> Router {
         .route("/api/coach/import/text", post(coach::import_text))
         .route("/api/coach/import/undo", post(coach::undo))
         .route("/api/coach/names", post(coach::names))
+        .route("/api/coach/games", get(coach::games))
         .nest_service("/mcp", mcp)
         .fallback(static_file)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
